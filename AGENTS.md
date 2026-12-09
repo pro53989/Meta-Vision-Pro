@@ -6,3 +6,7 @@
 - Keep Ray-Ban Meta Wayfarer firmware at 130.0.0.221.460. Do not initiate or accept a firmware update. Verify compatibility with Meta AI Android 300.0.0.34.163 and the installed glasses toolkit before changing SDK dependencies. Record any update-required response as a blocker.
 - Preserve all camera privacy indicators. Retain original media alongside enhanced exports. Keep API keys and signing credentials outside source control.
 - Work autonomously wherever possible. Ask for physical device interaction or account consent only when needed. Preserve installed app data during updates and reuse the project signing identity.
+
+- Prioritize native originals and verifiable image quality. Keep viewfinder grading display-only, preserve original HLG and audio, and validate color tags on every derivative.
+
+- Commit verified milestones and push the checked-out development branch to its tracked branch on origin. The public fork is https://github.com/pro53989/Meta-Vision-Pro.git and upstream is the original Tupo Vision repository. Audit new commits and metadata before publication. Keep private recordings, device identifiers, secrets, signing material and personal paths local. Preserve main and rollback refs. Keep the shared roadmap and handoff current across active branches.

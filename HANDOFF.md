@@ -2,19 +2,19 @@
 
 ## Active objective
 
-Finish phase 1 by recovering glasses-side DAT installation and verifying a session at the pinned SDK and firmware.
+Prioritize native originals, verified standalone photos, and measurable low-light improvement. Keep DAT 1.1.1 isolated.
 
 ## Git state
 
-- Branch: ai/codex/baseline
+- Development branches: ai/codex/baseline, ai/codex/camera, ai/codex/dat-1.1.1
 - Pinned upstream baseline: 8e1355459b8dd726c183edd8f681b93d5f2d2eea from https://github.com/KeonyRus/tupo_vision
-- Current checkpoint: run git rev-parse HEAD to obtain the SHA of the commit containing this entry. Expected working tree after checkpoint: clean. One checkout; no additional worktrees.
+- Use git rev-parse HEAD and git status -sb for the current checkout. Verify all three branch tips against origin with git ls-remote. The rollback tag is rollback/working-dat-1.0.1.
 
 ## File Ownership & Locks
 
 ### Currently Locked
 
-- None. Codex released the HANDOFF.md diagnostics lock.
+- None. Codex released the permissions and GitHub audit lock.
 
 ## 2026-12-09 — Codex baseline
 
@@ -59,18 +59,43 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 
 Compare the certificate SHA-256 above before using adb install -r. The upstream published APK uses a different certificate. Preserve user data if an installed package has a signing conflict.
 
+## 2026-12-09 — Working hardware, camera, and SDK comparison
+
+- Owner reported Developer Mode verification, DAT install, and Tupo Vision working. ADB reconfirmed ASUS test phone on Android 15, Meta AI 300.0.0.34.163, firmware 130.0.0.221.460, persisted Developer Mode true, REGISTERED with one device, and runtime Wearables.isDevMode=true at standalone session start. Exact glasses-side DAT package version and physical indicator observation remain unrecorded.
+- Backed up the original signed APK both from disk and directly from the phone under %LOCALAPPDATA%\MetaVisionPro\backups. The two copies match the baseline SHA-256 above. Keep tupovision signing identity and use adb install -r with tupo-vision-phone-verified.apk for rollback. Baseline Git tag: rollback/working-dat-1.0.1.
+- Main camera branch keeps DAT 1.0.1. Added standalone camera screen and same-app registration/consent, surface preview, SDK resolution and FPS requests, observed resolution/FPS and session payload bitrate, original SDK HEIC or lossless PNG fallback, and video-only HEVC-to-MP4 remux. DAT sessions stop when the camera leaves the foreground. Camera and assistant sessions are mutually exclusive. No privacy settings or firmware changed.
+- Hardware capture on 1.0.1: HIGH / 15 requested gave 720 x 1280, approximately 15 fps. Captured a 120105-byte HEIC and a 34-frame HEVC clip. ffprobe video metadata: 472474 b/s, 2.2664 s, Main 8-bit/BT.709. FFmpeg decoded it without errors.
+- Separate DAT 1.1.1 branch and worktree: Meta release ac96bd4 documents the 500 kbps cap fix. Signed build and lint passed. Installed in-place, initial session hit SERVICE_LOST and timed out; retry streamed and recorded 82 frames, 720 x 1280, ~15 fps, 751005 b/s, 5.466 s, Main 8-bit/BT.709. FFmpeg decoded without errors. Test firmware remained 130.0.0.221.460. Restored the signed DAT 1.0.1 camera build with adb install -r. Final framing/staging revision built, passed lint, installed, and cold-launched. A follow-up MEDIUM / 30 request reached the permission flow but was declined, so capture at that setting remains unverified.
+- Compared to an existing Meta AI-exported phone clip: 1392 x 1856, ~30 fps, 14440142 b/s, HEVC Main 10, BT.2020/HLG, AAC. This is a metadata comparison from a different scene/date, not a controlled image-quality benchmark. Wait for matched native export to tighten comparison.
+- Ring input: binds a key from an Android external HID device, persists its device descriptor and single/double/hold mappings, defaults to Photo/Record/Gemini. Foreground only. Physical ring behavior, proprietary BLE GATT profiles, lock-screen input, and Gemini hot handoff are untested.
+- PC: tools/media_benchmark.py imports finished originals over ADB, compares FFprobe metadata, and writes a separate Pro 10-bit derivative with denoise/deband and NVENC when available. USB import and RTX 5070 Ti HEVC Main 10 export passed. Wireless transport, server, processing queue and return-to-phone workflow remain pending.
+- Modified project paths: SPEC.md, HANDOFF.md, app/src/main/java/com/keonyrus/tupovision/{MainActivity,Engine,CameraMode,HevcOutput,RingControls}.kt, tools/media_benchmark.py. No active file locks.
+
+## 2026-12-09 — Native capture strategy and color pipeline
+
+- Meta's official DAT documentation describes stream recording and experimental standalone Photo FULL/HIGH. It documents HIGH as 720 x 1280 and 30 as the largest listed FPS request. No public API to trigger the native video recorder was found. See https://github.com/meta/meta-wearables-dat-android/discussions/63 and https://github.com/meta/meta-wearables-dat-android/blob/main/.cursor/rules/camera-streaming.mdc.
+- Developer Mode standalone Photo succeeded on DAT 1.0.1 at 3024 x 4032 HEIC, 1303127 bytes, about 26 s from request to delivery on the successful attempt. Initial capture reached transfer but lost the device. Full-photo action requires an idle camera and is available as a foreground ring assignment. Physical ring remains untested.
+- Replaced automatic permission-prompt fallback with error reporting. Camera SDK check failures surface their description. A non-granted result offers separate explicit consent. After a successful check both HIGH/30 tests ran without a repeat consent prompt.
+- Verified HIGH/30 clips at 720 x 1280 on the existing firmware: DAT 1.0.1 averaged 29.90 fps and 500882 b/s over 12.94 s; DAT 1.1.1 averaged 30.00 fps and 747134 b/s over 8.17 s. FFmpeg decoded both. Native Meta session exports were 1552 x 2080 / 30.00 fps / 10300053 b/s and 1280 x 1712 / 30.01 fps / 10284728 b/s. The earlier native reference was 1392 x 1856 / ~30 fps / 14440142 b/s. Native exports carry Main 10 Rec.2020/HLG and AAC. Same framing and lighting were not independently verified. Do not treat these as a controlled quality ranking.
+- Android document picker imported the 1552 x 2080 Meta export, USB ingest returned SHA-256 dfc88944dcac822f6de4cbf9186cce697b619717052a67fb4368a74cf83a7fe6, equal to the source. Originals library lists recent files with document-provider export. Gallery playback, wireless transport and physical ring validation remain pending.
+- TextureView preview offers brightness, gamma, shadows, highlights, contrast, saturation and white balance using an Android 13+ display shader. Adjusting brightness during a live stream caused no app crash. Visual calibration remains pending. The encoder receives DAT HEVC independently of this shader.
+- tools/media_benchmark.py offers import-native and render presets original, low-light-pro, cinema-hdr, pro-log and cinema-4k. Use render PRESET SOURCE DIRECTORY --preview for an up-to-eight-second derivative. PC tests on native HLG verified SHA-preserved Original, Vulkan libplacebo and NVENC Main 10, matching AAC payload on the short full-length source, explicit Rec.709 SDR for Low Light Pro, and Rec.2100 HLG for Cinema HDR and aspect-preserving 4K (2866 x 3840 for the benchmark clip). Low Light Pro uses temporal denoise, deband, dynamic peak mapping, local contrast recovery, and bounded clip-level shadow lift and chroma adjustment. Shot-by-shot exposure tuning and quality evaluation on controlled low-light material remain pending. Pro LOG creates a byte-identical source and Resolve color management recipe, not rendered LOG. See https://documents.blackmagicdesign.com/UserManuals/DaVinci-Resolve-20-Colorist-Guide.pdf.
+- Restored the signed DAT 1.0.1 development APK after testing the SDK branch. Original rollback tag and APK unchanged. Additional pre-strategy camera APK backed up under %LOCALAPPDATA%\MetaVisionPro\backups\tupo-vision-camera-ef8bbe1.apk. PC artifacts under %LOCALAPPDATA%\MetaVisionPro\bench.
+- Modified project files: AGENTS.md, SPEC.md, ROADMAP.md, HANDOFF.md, tools/media_benchmark.py, app/src/main/java/com/keonyrus/tupovision/{CameraMode,MainActivity,NativeMedia,PreviewGrade,RingControls}.kt. assembleDebug and lintDebug passed.
+
+## 2026-12-09 — Permissions and GitHub audit
+
+- Effective policy in this desktop chat was approval_policy=never with unrestricted filesystem and network access. The user-level Codex config separately declares danger-full-access and on-request. Another session can use different effective settings. No project-level escalation requests were found and this audit used routine, non-elevated commands. Reuse authorized access for ADB, builds, device tests, Git, FFmpeg, Topaz and Resolve where available. Preserve independent device and app consent.
+- Prior prompts observed in this project included Android USB debugging authorization, physical unlock steps, and Meta AI camera consent. The standalone camera's repeated consent fallback was corrected in 8b8a504. No Codex approval dialog appeared during this audit.
+- Read-only GitHub check found only main at 8e13554 on the user's fork. The local development branches and rollback tag were absent there. The local origin points to KeonyRus/tupo_vision. Use the user's fork as the explicit destination if publication is requested. No remote refs were changed in this audit.
+
+## 2026-12-09 — Public synchronization preparation
+
+- origin is the Meta Vision Pro fork; upstream is KeonyRus/tupo_vision. Shared documents apply across baseline, camera and isolated DAT 1.1.1 checkouts.
+- Audited unpublished history. Replaced personal commit email with the account's GitHub noreply address and generalized local paths and the phone model in historical handoffs. Kept a verified local bundle and private refs containing the pre-public checkpoints. The public rollback tag points to the equivalent sanitized baseline. The verified rollback APK was preserved and its SHA-256 still matches the baseline.
+- The upstream debug keystore appeared in old commits already reachable from the public fork's main. No signing artifact, media, API key, authentication token or new private device identifier was found in the outgoing changes. Firmware and camera safeguards remain unchanged.
+- Resume with a clean checkout of the intended development branch and git pull --ff-only. A verified milestone ends with an audit and explicit push to origin followed by remote SHA verification. Keep the rollback APK, private bundle, test media and signing credentials local.
+
 ## Next Prompt Queue
 
-> Resume phase 1 at the DAT install blocker. Keep firmware 130.0.0.221.460 and the signed Tupo Vision APK. Stabilize the connected glasses and retry the Developer Mode DAT-only Install. Record the installed version, then retry the original conversation and compare its session result. Run the installed official CameraAccess control with user consent, capture MvpDatDiag and Android activity-result logs, test Start Session and Preview, and restore Tupo Vision's developer registration as needed. Stop at firmware prompts. Keep phase 2 gated on verified baseline behavior.
-
-## SDK 1.1.1 evaluation
-
-- Meta release ac96bd4 documents a 500 kbps stream-limiting fix. Maven Central resolved both SDK dependencies and assembleDebug and lintDebug passed. Hardware approval is pending session testing on firmware 130.0.0.221.460. No change to the baseline branch.
-
-
-- Hardware 2026-12-09: signed camera evaluation installed in-place. Developer Mode true. First preview paused with DAT SERVICE_LOST on the Bluetooth connection and timed out. Retry streamed 720 x 1280 at about 15 fps, and a 5.47 s 82-frame HEVC clip decoded without FFmpeg errors at 751005 b/s. No firmware update. Evaluation is separate from the camera development branch.
-
-## HIGH/30 native-strategy evaluation
-
-- Updated the camera code to match camera branch checkpoint 6906d4a for comparison. Signed DAT 1.1.1 build installed and streamed on firmware 130.0.0.221.460. HIGH/30 recording saved 720 x 1280 at 30.00 fps, 747134 b/s, 8.17 seconds. FFmpeg decoded the full clip successfully. Restored the DAT 1.0.1 development APK after the comparison.
-- No active file locks.
+> Continue native-first acquisition. Compare repeat takes of the same fixed low-light scene at native settings and DAT HIGH/30 on the two branches. Evaluate shadow detail, highlight clipping, motion trails, and color using preserved originals and preview derivatives. Validate physical ring full-photo control and implement gallery playback and authenticated wireless original transfer. Keep the firmware and rollback checkpoints intact.
