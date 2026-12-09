@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
       }
 
   private var cameraOpen by mutableStateOf(false)
+  private var workspaceOpen by mutableStateOf(false)
   private val ring by lazy { RingControls(this) }
 
   override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean =
@@ -128,7 +129,8 @@ class MainActivity : ComponentActivity() {
           android.content.pm.PackageManager.PERMISSION_GRANTED
       MaterialTheme(colorScheme = darkColorScheme(primary = Accent, onPrimary = Color.Black)) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-          if (cameraOpen) CameraScreen(
+          if (workspaceOpen) AgentWorkspaceScreen(this) { workspaceOpen = false }
+          else if (cameraOpen) CameraScreen(
               context = this,
               registered = state.registered,
               bluetoothGranted = bluetoothGranted,
@@ -146,6 +148,7 @@ class MainActivity : ComponentActivity() {
               onSignIn = { Engine.signIn(this) },
               onStart = { Engine.start(::requestWearablesPermission) },
               onCamera = { cameraOpen = true },
+              onWorkspace = { workspaceOpen = true },
               onCopyLog = ::copyLog,
               onNotificationAccess = ::openNotificationAccess,
           )
@@ -197,6 +200,7 @@ private fun Screen(
     onSignIn: () -> Unit,
     onStart: () -> Unit,
     onCamera: () -> Unit,
+    onWorkspace: () -> Unit,
     onCopyLog: () -> Unit,
     onNotificationAccess: () -> Unit,
 ) {
@@ -209,7 +213,10 @@ private fun Screen(
       verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     Text("Tupo Vision", style = MaterialTheme.typography.headlineSmall)
-    OutlinedButton(onClick = onCamera) { Text("Glasses camera") }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      OutlinedButton(onClick = onCamera) { Text("Glasses camera") }
+      OutlinedButton(onClick = onWorkspace) { Text("AI Workspace") }
+    }
 
     val error = state.error
     if (error != null) {

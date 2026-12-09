@@ -135,13 +135,13 @@ def scene_lift(source: Path, transform: str) -> float:
 
 
 def render(source: Path, directory: Path, preset: str, preview: bool) -> Path:
+    if preset == "original":
+        return preserve(source, directory)
     video = probe(source)["video"]
     assert isinstance(video, dict)
     signal = tuple(video[key] for key in ("color_primaries", "color_transfer", "color_space", "color_range"))
     hlg = signal[:3] == ("bt2020", "arib-std-b67", "bt2020nc")
     sdr = signal[:3] == ("bt709", "bt709", "bt709")
-    if preset == "original":
-        return preserve(source, directory)
     if not (hlg or sdr) or signal[3] != "tv":
         raise ValueError(f"Unsupported or ambiguous input tags {signal}. Preserve the original and verify its input color space.")
     if preset == "pro-log":

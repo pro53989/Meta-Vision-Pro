@@ -61,3 +61,9 @@ Record implementation and device verification in HANDOFF.md as each milestone pr
 ## Cross-agent checkpoints
 
 Commit and synchronize verified milestones on tracked development branches. Read HANDOFF.md after switching and keep the SDK evaluation isolated. Review public history before pushing and compare the remote SHA to the verified local checkpoint.
+
+## AI Workspace handoff
+
+- Use the Android gallery picker and typed or dictated task instructions. The authorized USB bridge stages an original, manifest, probe metadata, agent proposals, and history in a local job folder.
+- Validate authenticated Codex and Antigravity per host. Approve enumerated presets on the phone and return hashed results. Use manual PC handoffs for Topaz Video AI and DaVinci Resolve until their supported scoped integration is verified.
+- Test gallery and speech UI, job restart/recovery, constrained Codex on a supported host, and reconnect behavior. Add wireless transport and interactive agent conversations only after this workflow is reliable.
