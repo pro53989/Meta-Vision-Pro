@@ -100,6 +100,12 @@ class MainActivity : ComponentActivity() {
   override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean =
       (cameraOpen && ring.handle(event)) || super.onKeyUp(keyCode, event)
 
+  internal fun fullPhotoFromRing() {
+    if (!Engine.state.value.registered || CameraMode.active) return
+    CameraMode.start(com.meta.wearable.dat.camera.types.VideoQuality.HIGH, 15,
+        ::requestWearablesPermission, fullPhotoContext = application)
+  }
+
   internal fun startGeminiFromRing() {
     CameraMode.stop()
     cameraOpen = false

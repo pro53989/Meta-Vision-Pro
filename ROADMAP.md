@@ -1,5 +1,14 @@
 # Meta Vision Pro roadmap
 
+## Current priority — native originals and image quality
+
+1. Use the documented DAT standalone Photo API in Developer Mode for high-quality stills. Validate FULL/HIGH image dimensions and transfer reliability at the pinned firmware. Keep stream photo as a quick-capture option.
+2. Record video natively using the glasses and import the original through Meta AI and the Android document picker. The documented DAT video path is a live stream. Use it for the assistant, viewfinder, ring actions and convenience clips.
+3. Preserve native filenames on PC ingestion and verify copies with SHA-256. Preserve HLG, Rec.2020 and audio payloads. Use separate derivatives and short preview renders.
+4. Prioritize temporal denoising, adaptive shadow lift, highlight protection, local contrast, color recovery and debanding over visual polish. Verify same-scene quality with fixed lighting and framing.
+5. Compare repeat captures on native Meta, DAT 1.0.1 and the separate DAT 1.1.1 worktree. Request HIGH/30 on DAT and record actual dimensions, FPS, bitrate, dropped frames, audio and color metadata. Keep firmware and rollback checkpoints fixed.
+6. Add and validate foreground ring full-photo capture, gallery playback and secure wireless transfer. Retain standard consent and camera indicators.
+
 ## 1. Foundation
 
 - Inspect the connected phone with ADB and provision missing Android tools.
@@ -32,10 +41,13 @@
 
 | Preset | Processing and export |
 | --- | --- |
-| Original | Preserve untouched footage. |
+| Original | Verify and preserve byte-identical footage and all audio. |
+| Low Light Pro | Temporal denoise, deband, clip-adaptive shadow lift and protected Rec.709 SDR rendering. Evaluate shot-adaptive exposure and color recovery. |
+| Cinema HDR | Preserve a Rec.2100 HLG delivery transform for HLG sources and retain audio. |
+| Pro LOG | Supply original and explicit input, DaVinci Wide Gamut/Intermediate timeline, and output settings for grading in Resolve. Label any future baked transform as derived. |
 | Pro 10-bit | Deband, denoise, reduce compression artifacts, and export 10-bit HEVC or ProRes. |
 | AI LOG | Reconstruct HDR, convert color spaces, and support a DaVinci Resolve grading workflow. Label outputs as reconstructed footage and distinguish them from native sensor LOG. |
-| Cinema 4K | Restore across frames, enhance detail, upscale, stabilize, and apply cinematic color grading. |
+| Cinema 4K | Aspect-preserving 3840-pixel long-edge derivative. Evaluate detail enhancement and stabilization with same-scene originals. |
 
 Evaluate FFmpeg, NVIDIA acceleration, Topaz integration where installed, and suitable open-source AI models. Validate outputs while retaining source media.
 

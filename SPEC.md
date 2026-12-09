@@ -11,3 +11,5 @@ Build an Android companion for Ray-Ban Meta Wayfarer on the MIT-licensed Tupo Vi
 - NVIDIA GPU for local processing
 
 Keep original media and store enhanced outputs separately. Verify the SDK and real device capabilities before changing dependencies or exposing controls. Keep credentials outside the repository. See AGENTS.md for mandatory development rules and HANDOFF.md for evidence and resumption.
+
+Native Meta video and experimental standalone DAT full-resolution stills are the priority acquisition paths. Treat DAT stream recording as convenience capture and display measured properties. Grade the viewfinder independently of recording and preserve imported native bytes and audio. HLG stays Rec.2100 HLG for HDR delivery; convert explicitly for SDR. Resolve grading uses a DaVinci Wide Gamut / Intermediate timeline with an explicit source assignment.

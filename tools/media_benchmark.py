@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 PACKAGE = "com.keonyrus.tupovision"
-MEDIA_NAME = re.compile(r"[0-9]+-[0-9a-f-]+\.(?:heic|png|mp4)")
+MEDIA_NAME = re.compile(r"[0-9]+-[0-9a-f-]+\.(?:heic|jpg|png|webp|mp4|mov|mkv|webm)")
 
 
 def digest(path: Path) -> str:
@@ -62,7 +62,7 @@ def probe(path: Path) -> dict[str, object]:
         raise ValueError(f"No video stream in {path}")
     fields = (
         "codec_name", "profile", "width", "height", "pix_fmt", "avg_frame_rate",
-        "bit_rate", "duration", "nb_frames", "color_space", "color_transfer", "color_primaries",
+        "bit_rate", "duration", "nb_frames", "color_space", "color_transfer", "color_primaries", "color_range",
     )
     return {
         "file": str(path),
@@ -100,6 +100,113 @@ def enhance(source: Path, directory: Path) -> None:
     print(json.dumps({"encoder": codec[1], "file": str(destination), "video": report["video"]}, indent=2))
 
 
+PRESETS = ("original", "low-light-pro", "cinema-hdr", "pro-log", "cinema-4k")
+
+
+def preserve(source: Path, directory: Path) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    checksum = digest(source)
+    target = directory / f"{checksum[:16]}-{source.name}"
+    with tempfile.TemporaryDirectory(dir=directory) as temp:
+        staged = Path(temp) / target.name
+        shutil.copyfile(source, staged)
+        if digest(staged) != checksum:
+            raise IOError("Imported copy failed SHA-256 verification")
+        if not target.exists():
+            staged.rename(target)
+        elif digest(target) != checksum:
+            raise IOError("Existing original has a different hash")
+    return target
+
+
+def scene_lift(source: Path, transform: str) -> float:
+    command = [
+        "ffmpeg", "-nostdin", "-v", "error", "-init_hw_device", "vulkan=gpu",
+        "-filter_hw_device", "gpu", "-i", str(source), "-t", "8", "-an", "-vf",
+        f"{transform},fps=2,scale=160:-2,format=yuv420p,signalstats,"
+        "metadata=print:key=lavfi.signalstats.YAVG:file=-",
+        "-f", "null", "-",
+    ]
+    log = subprocess.check_output(command, text=True)
+    levels = [float(value) for value in re.findall(r"lavfi\.signalstats\.YAVG=([\d.]+)", log)]
+    if not levels:
+        raise ValueError("Could not measure scene luminance")
+    return max(0.0, min(0.22, (95 - sorted(levels)[len(levels) // 2]) / 300))
+
+
+def render(source: Path, directory: Path, preset: str, preview: bool) -> Path:
+    video = probe(source)["video"]
+    assert isinstance(video, dict)
+    signal = tuple(video[key] for key in ("color_primaries", "color_transfer", "color_space", "color_range"))
+    hlg = signal[:3] == ("bt2020", "arib-std-b67", "bt2020nc")
+    sdr = signal[:3] == ("bt709", "bt709", "bt709")
+    if preset == "original":
+        return preserve(source, directory)
+    if not (hlg or sdr) or signal[3] != "tv":
+        raise ValueError(f"Unsupported or ambiguous input tags {signal}. Preserve the original and verify its input color space.")
+    if preset == "pro-log":
+        target = preserve(source, directory)
+        recipe = target.with_suffix(target.suffix + ".resolve.json")
+        setup = {
+            "media": target.name,
+            "input_color_space": "Rec.2100 HLG" if hlg else "Rec.709 Standard (BT.709 transfer)",
+            "timeline_color_space": "DaVinci Wide Gamut / DaVinci Intermediate",
+            "output_color_space": "Rec.2100 HLG" if hlg else "Rec.709 Gamma 2.4",
+            "notes": "Assign the source input in Resolve Color Management. Source is preserved; the working space transform is applied in Resolve. This package does not contain sensor LOG or a baked LOG export.",
+        }
+        with recipe.open("w", encoding="utf-8") as output:
+            json.dump(setup, output, indent=2)
+        return target
+    if preset == "cinema-hdr" and not hlg:
+        raise ValueError("Cinema HDR needs a Rec.2100 HLG original")
+    output_hlg = hlg and preset != "low-light-pro"
+    matrix, primaries, transfer = ("bt2020nc", "bt2020", "arib-std-b67") if output_hlg else ("bt709", "bt709", "bt709")
+    transform = (
+        f"libplacebo=colorspace={matrix}:color_primaries={primaries}:color_trc={transfer}"
+        ":range=tv:peak_detect=true:contrast_recovery=0.35:deband=true:deband_grain=0"
+    )
+    if preset == "cinema-4k":
+        width, height = int(video["width"]), int(video["height"])
+        factor = 3840 / max(width, height)
+        transform += f":w={round(width * factor / 2) * 2}:h={round(height * factor / 2) * 2}:upscaler=ewa_lanczos"
+    filters = ["format=yuv420p10le", "hqdn3d=1.8:1.4:4:3", transform, "format=yuv420p10le"]
+    if preset == "low-light-pro":
+        lift = scene_lift(source, transform)
+        # Raise lower midtones while anchoring legal black and tapering to zero at highlights.
+        x = "clip((val-64)/876,0,1)"
+        chroma_gain = 1 + min(0.10, lift / 2)
+        chroma = f"clip(512+(val-512)*{chroma_gain:.5f},64,960)"
+        filters.append(f"lutyuv=y='val+876*{lift:.5f}*{x}*pow(1-{x},3)*6':u='{chroma}':v='{chroma}'")
+    filters.append("format=p010le")
+    directory.mkdir(parents=True, exist_ok=True)
+    suffix = "-preview" if preview else ""
+    target = directory / f"{source.stem}-{preset}{suffix}.mp4"
+    if target.exists():
+        raise FileExistsError(target)
+    before = digest(source)
+    with tempfile.TemporaryDirectory(dir=directory) as temp:
+        staged = Path(temp) / target.name
+        subprocess.run([
+            "ffmpeg", "-nostdin", "-v", "error", "-init_hw_device", "vulkan=gpu",
+            "-filter_hw_device", "gpu", "-i", str(source), *(["-t", "8"] if preview else []),
+            "-map", "0:v:0", "-map", "0:a?", "-vf", ",".join(filters),
+            "-c:v", "hevc_nvenc", "-profile:v", "main10", "-cq", "19", "-tag:v", "hvc1",
+            "-colorspace", matrix, "-color_primaries", primaries, "-color_trc", transfer,
+            "-color_range", "tv", "-c:a", "copy", "-movflags", "+faststart", str(staged),
+        ], check=True)
+        report = probe(staged)
+        encoded = report["video"]
+        assert isinstance(encoded, dict)
+        if tuple(encoded[key] for key in ("color_primaries", "color_transfer", "color_space", "color_range")) != (primaries, transfer, matrix, "tv"):
+            raise ValueError("Encoded color tags do not match the requested transform")
+        if encoded["profile"] != "Main 10" or digest(source) != before:
+            raise ValueError("Derivative bit depth or source verification failed")
+        if report["audio"] != probe(source)["audio"]:
+            raise ValueError("Derivative audio streams differ from source")
+        staged.rename(target)
+    return target
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -111,11 +218,23 @@ def main() -> None:
     process = commands.add_parser("pro10")
     process.add_argument("source", type=Path)
     process.add_argument("directory", type=Path)
+    native = commands.add_parser("import-native")
+    native.add_argument("source", type=Path)
+    native.add_argument("directory", type=Path)
+    presets = commands.add_parser("render")
+    presets.add_argument("preset", choices=PRESETS)
+    presets.add_argument("source", type=Path)
+    presets.add_argument("directory", type=Path)
+    presets.add_argument("--preview", action="store_true")
     args = parser.parse_args()
     if args.command == "import":
         import_originals(args.directory)
     elif args.command == "pro10":
         enhance(args.source, args.directory)
+    elif args.command == "import-native":
+        print(preserve(args.source, args.directory))
+    elif args.command == "render":
+        print(render(args.source, args.directory, args.preset, args.preview))
     else:
         print(json.dumps({"custom": probe(args.custom), "native": probe(args.native)}, indent=2))
 
