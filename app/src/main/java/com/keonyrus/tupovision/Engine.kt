@@ -193,7 +193,7 @@ object Engine {
           mediaAccess = MediaWatch.hasAccess(app),
       )
     }
-    if (granted) ensureWearables()
+    if (app.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) ensureWearables()
   }
 
   /** The SDK may only be touched after Bluetooth permission is granted. */
@@ -225,7 +225,7 @@ object Engine {
 
   fun register(activity: Activity) {
     if (!wearablesReady) {
-      fail("Grant the Bluetooth and microphone permissions first")
+      fail("Grant Bluetooth permission first")
       return
     }
     Wearables.startRegistration(activity)
@@ -409,7 +409,7 @@ object Engine {
       log("Standby off")
       return
     }
-    if (!wearablesReady) {
+    if (!wearablesReady || !_state.value.permissionsGranted) {
       fail("Grant the Bluetooth and microphone permissions first")
       return
     }
@@ -462,7 +462,7 @@ object Engine {
    * and passes null; camera access must already have been granted then.
    */
   fun start(requestPermission: (suspend (Permission) -> PermissionStatus)?) {
-    if (_state.value.running) return
+    if (_state.value.running || CameraMode.active) return
     if (_state.value.liveMode && !_state.value.geminiKeySet) {
       fail("Save a Gemini API key first")
       return
@@ -471,7 +471,7 @@ object Engine {
       fail("Sign in to ChatGPT first")
       return
     }
-    if (!wearablesReady) {
+    if (!wearablesReady || !_state.value.permissionsGranted) {
       fail("Grant the Bluetooth and microphone permissions first")
       return
     }

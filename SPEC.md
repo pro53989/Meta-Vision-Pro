@@ -1,6 +1,6 @@
 # Meta Vision Pro specification
 
-Build an Android companion for Ray-Ban Meta Wayfarer on the MIT-licensed Tupo Vision foundation. Preserve the upstream ChatGPT and Gemini Live paths, Android consent flows, and glasses camera indicators. The active milestone is the original upstream build and hands-on baseline described in ROADMAP.md.
+Build an Android companion for Ray-Ban Meta Wayfarer on the MIT-licensed Tupo Vision foundation. Preserve the upstream ChatGPT and Gemini Live paths, Android consent flows, and glasses camera indicators. The active milestone is a standalone DAT camera alongside the original assistant. Use the foreground camera session only after Meta AI grants camera access. Store original HEIC photos and remux DAT HEVC into MP4 without video re-encoding. Keep SDK upgrades on an evaluation branch until hardware tests pass.
 
 ## Target environment
 
