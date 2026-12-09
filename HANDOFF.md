@@ -67,3 +67,5 @@ Compare the certificate SHA-256 above before using adb install -r. The upstream 
 
 - Meta release ac96bd4 documents a 500 kbps stream-limiting fix. Maven Central resolved both SDK dependencies and assembleDebug and lintDebug passed. Hardware approval is pending session testing on firmware 130.0.0.221.460. No change to the baseline branch.
 
+
+- Hardware 2026-12-09: signed camera evaluation installed in-place. Developer Mode true. First preview paused with DAT SERVICE_LOST on the Bluetooth connection and timed out. Retry streamed 720 x 1280 at about 15 fps, and a 5.47 s 82-frame HEVC clip decoded without FFmpeg errors at 751005 b/s. No firmware update. Evaluation is separate from the camera development branch.
