@@ -2,19 +2,19 @@
 
 ## Active objective
 
-Develop and validate the standalone camera and ring controls. Keep DAT 1.1.1 isolated pending repeatable stream tests.
+Prioritize native originals, verified standalone photos, and measurable low-light improvement. Keep DAT 1.1.1 isolated.
 
 ## Git state
 
 - Branch: ai/codex/camera
 - Pinned upstream baseline: 8e1355459b8dd726c183edd8f681b93d5f2d2eea from https://github.com/KeonyRus/tupo_vision
-- Current checkpoint: run git rev-parse HEAD to obtain the SHA of the commit containing this entry. Expected working tree after checkpoint: clean. SDK evaluation worktree: %USERPROFILE%\.codex\worktrees\dat-1.1.1\meta-vision-pro, ai/codex/dat-1.1.1 at c7beef1. Original rollback tag: rollback/working-dat-1.0.1 at bb95045.
+- Current checkpoint: run git rev-parse HEAD to obtain the SHA of the commit containing this entry. Expected working tree after checkpoint: clean. SDK evaluation worktree: %USERPROFILE%\.codex\worktrees\dat-1.1.1\meta-vision-pro, ai/codex/dat-1.1.1 at 5e3aa2e. Original rollback tag: rollback/working-dat-1.0.1 at bb95045.
 
 ## File Ownership & Locks
 
 ### Currently Locked
 
-- None. Codex released the HANDOFF.md diagnostics lock.
+- None. Codex released the native-media milestone locks.
 
 ## 2026-12-09 — Codex baseline
 
@@ -71,6 +71,18 @@ Compare the certificate SHA-256 above before using adb install -r. The upstream 
 - PC: tools/media_benchmark.py imports finished originals over ADB, compares FFprobe metadata, and writes a separate Pro 10-bit derivative with denoise/deband and NVENC when available. USB import and RTX 5070 Ti HEVC Main 10 export passed. Wireless transport, server, processing queue and return-to-phone workflow remain pending.
 - Modified project paths: SPEC.md, HANDOFF.md, app/src/main/java/com/keonyrus/tupovision/{MainActivity,Engine,CameraMode,HevcOutput,RingControls}.kt, tools/media_benchmark.py. No active file locks.
 
+## 2026-12-09 — Native capture strategy and color pipeline
+
+- Meta's official DAT documentation describes stream recording and experimental standalone Photo FULL/HIGH. It documents HIGH as 720 x 1280 and 30 as the largest listed FPS request. No public API to trigger the native video recorder was found. See https://github.com/meta/meta-wearables-dat-android/discussions/63 and https://github.com/meta/meta-wearables-dat-android/blob/main/.cursor/rules/camera-streaming.mdc.
+- Developer Mode standalone Photo succeeded on DAT 1.0.1 at 3024 x 4032 HEIC, 1303127 bytes, about 26 s from request to delivery on the successful attempt. Initial capture reached transfer but lost the device. Full-photo action requires an idle camera and is available as a foreground ring assignment. Physical ring remains untested.
+- Replaced automatic permission-prompt fallback with error reporting. Camera SDK check failures surface their description. A non-granted result offers separate explicit consent. After a successful check both HIGH/30 tests ran without a repeat consent prompt.
+- Verified HIGH/30 clips at 720 x 1280 on the existing firmware: DAT 1.0.1 averaged 29.90 fps and 500882 b/s over 12.94 s; DAT 1.1.1 averaged 30.00 fps and 747134 b/s over 8.17 s. FFmpeg decoded both. Native Meta session exports were 1552 x 2080 / 30.00 fps / 10300053 b/s and 1280 x 1712 / 30.01 fps / 10284728 b/s. The earlier native reference was 1392 x 1856 / ~30 fps / 14440142 b/s. Native exports carry Main 10 Rec.2020/HLG and AAC. Same framing and lighting were not independently verified. Do not treat these as a controlled quality ranking.
+- Android document picker imported the 1552 x 2080 Meta export, USB ingest returned SHA-256 dfc88944dcac822f6de4cbf9186cce697b619717052a67fb4368a74cf83a7fe6, equal to the source. Originals library lists recent files with document-provider export. Gallery playback, wireless transport and physical ring validation remain pending.
+- TextureView preview offers brightness, gamma, shadows, highlights, contrast, saturation and white balance using an Android 13+ display shader. Adjusting brightness during a live stream caused no app crash. Visual calibration remains pending. The encoder receives DAT HEVC independently of this shader.
+- tools/media_benchmark.py offers import-native and render presets original, low-light-pro, cinema-hdr, pro-log and cinema-4k. Use render PRESET SOURCE DIRECTORY --preview for an up-to-eight-second derivative. PC tests on native HLG verified SHA-preserved Original, Vulkan libplacebo and NVENC Main 10, matching AAC payload on the short full-length source, explicit Rec.709 SDR for Low Light Pro, and Rec.2100 HLG for Cinema HDR and aspect-preserving 4K (2866 x 3840 for the benchmark clip). Low Light Pro uses temporal denoise, deband, dynamic peak mapping, local contrast recovery, and bounded clip-level shadow lift and chroma adjustment. Shot-by-shot exposure tuning and quality evaluation on controlled low-light material remain pending. Pro LOG creates a byte-identical source and Resolve color management recipe, not rendered LOG. See https://documents.blackmagicdesign.com/UserManuals/DaVinci-Resolve-20-Colorist-Guide.pdf.
+- Restored the signed DAT 1.0.1 development APK after testing the SDK branch. Original rollback tag and APK unchanged. Additional pre-strategy camera APK backed up under %LOCALAPPDATA%\MetaVisionPro\backups\tupo-vision-camera-ef8bbe1.apk. PC artifacts under %LOCALAPPDATA%\MetaVisionPro\bench.
+- Modified project files: AGENTS.md, SPEC.md, ROADMAP.md, HANDOFF.md, tools/media_benchmark.py, app/src/main/java/com/keonyrus/tupovision/{CameraMode,MainActivity,NativeMedia,PreviewGrade,RingControls}.kt. assembleDebug and lintDebug passed.
+
 ## Next Prompt Queue
 
-> Resume ai/codex/camera. Verify staged recordings and alternate presets with consent granted, confirm the physical privacy LED, bind/test the actual ring, and compare a matched native clip. Keep firmware unchanged and DAT 1.1.1 on its evaluation branch. Build secure local transport and processing queue on top of the verified originals workflow.
+> Continue native-first acquisition. Compare repeat takes of the same fixed low-light scene at native settings and DAT HIGH/30 on the two branches. Evaluate shadow detail, highlight clipping, motion trails, and color using preserved originals and preview derivatives. Validate physical ring full-photo control and implement gallery playback and authenticated wireless original transfer. Keep the firmware and rollback checkpoints intact.
