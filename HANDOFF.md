@@ -62,3 +62,8 @@ Compare the certificate SHA-256 above before using adb install -r. The upstream 
 ## Next Prompt Queue
 
 > Resume phase 1 at the DAT install blocker. Keep firmware 130.0.0.221.460 and the signed Tupo Vision APK. Stabilize the connected glasses and retry the Developer Mode DAT-only Install. Record the installed version, then retry the original conversation and compare its session result. Run the installed official CameraAccess control with user consent, capture MvpDatDiag and Android activity-result logs, test Start Session and Preview, and restore Tupo Vision's developer registration as needed. Stop at firmware prompts. Keep phase 2 gated on verified baseline behavior.
+
+## SDK 1.1.1 evaluation
+
+- Meta release ac96bd4 documents a 500 kbps stream-limiting fix. Maven Central resolved both SDK dependencies and assembleDebug and lintDebug passed. Hardware approval is pending session testing on firmware 130.0.0.221.460. No change to the baseline branch.
+
