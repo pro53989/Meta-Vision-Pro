@@ -7,12 +7,20 @@ import android.util.Log
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.meta.wearable.dat.camera.addCamera
@@ -41,6 +49,8 @@ internal object CameraMode {
     private set
   var metrics by mutableStateOf("")
     private set
+  var aspect by mutableFloatStateOf(9f / 16f)
+    private set
   private var shooting by mutableStateOf(false)
   private var session: DeviceSession? = null
   private var stream: com.meta.wearable.dat.camera.Stream? = null
@@ -54,6 +64,7 @@ internal object CameraMode {
     active = true
     status = "Checking camera access"
     metrics = ""
+    aspect = 9f / 16f
     job = scope.launch {
       try {
         val permission = Wearables.checkPermissionStatus(Permission.CAMERA).getOrDefault(PermissionStatus.Denied)
@@ -131,6 +142,7 @@ internal object CameraMode {
         val now = SystemClock.elapsedRealtime()
         val elapsed = now - windowStart
         if (elapsed >= 1000) {
+          if (frame.width > 0 && frame.height > 0) aspect = frame.width.toFloat() / frame.height
           metrics = "${frame.width} × ${frame.height}   ${frames * 1000 / elapsed} fps   ${bytes * 8 / elapsed} kb/s HEVC"
           Log.i("MvpCamera", metrics)
           frames = 0
@@ -235,14 +247,25 @@ internal fun CameraScreen(
 ) {
   var quality by remember { mutableStateOf(VideoQuality.HIGH) }
   var fps by remember { mutableIntStateOf(15) }
+  val focus = remember { FocusRequester() }
+  LaunchedEffect(focus) { focus.requestFocus() }
+  BackHandler(onBack = onBack)
   DisposableEffect(Unit) { onDispose { CameraMode.stop(); CameraMode.setSurface(null) } }
   Column(
-      Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
+      Modifier.fillMaxSize().safeDrawingPadding()
+          .onPreviewKeyEvent { ring.handle(it.nativeKeyEvent) }
+          .focusRequester(focus).focusable()
+          .verticalScroll(rememberScrollState()).padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     TextButton(onClick = onBack) { Text("Assistant") }
     Text("Glasses camera", style = MaterialTheme.typography.headlineSmall)
-    AndroidView(
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().height(350.dp).background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+      val previewWidth = minOf(maxWidth, maxHeight * CameraMode.aspect)
+      AndroidView(
         factory = { viewContext ->
           SurfaceView(viewContext).apply {
             holder.addCallback(object : SurfaceHolder.Callback {
@@ -252,10 +275,11 @@ internal fun CameraScreen(
             })
           }
         },
-        modifier = Modifier.fillMaxWidth().height(350.dp),
-    )
+        modifier = Modifier.width(previewWidth).aspectRatio(CameraMode.aspect),
+      )
+    }
     Text(CameraMode.metrics.ifEmpty { "Waiting for stream metrics" })
-    Text(CameraMode.status)
+    Text(CameraMode.status, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     RingSettings(ring)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       TextButton(enabled = !CameraMode.active, onClick = {

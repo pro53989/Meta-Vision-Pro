@@ -60,7 +60,7 @@ internal class HevcOutput {
     val target = destination
     if (target != null && muxer == null && key) {
       format()?.let { videoFormat ->
-        val writer = MediaMuxer(target.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        val writer = MediaMuxer(staging(target).absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         muxer = writer
         track = writer.addTrack(videoFormat)
         writer.start()
@@ -115,6 +115,8 @@ internal class HevcOutput {
     synced = false
   }
 
+  private fun staging(target: File): File = File(target.parentFile, "${target.name}.partial")
+
   fun finish(): File? {
     val target = destination ?: return null
     val writer = muxer
@@ -123,6 +125,9 @@ internal class HevcOutput {
     muxer = null
     destination = null
     lastUs = -1L
-    return if (complete) target else null.also { target.delete() }
+    val temporary = staging(target)
+    if (complete && temporary.renameTo(target)) return target
+    temporary.delete()
+    return null
   }
 }

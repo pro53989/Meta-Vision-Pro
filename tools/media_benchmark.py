@@ -7,7 +7,9 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import tempfile
 
 PACKAGE = "com.keonyrus.tupovision"
 MEDIA_NAME = re.compile(r"[0-9]+-[0-9a-f-]+\.(?:heic|png|mp4)")
@@ -71,6 +73,33 @@ def probe(path: Path) -> dict[str, object]:
     }
 
 
+def enhance(source: Path, directory: Path) -> None:
+    """Write a separate denoised and debanded 10-bit HEVC derivative."""
+    directory.mkdir(parents=True, exist_ok=True)
+    destination = directory / f"{source.stem}-pro10.mp4"
+    if destination.exists():
+        raise FileExistsError(destination)
+    encoders = subprocess.check_output(["ffmpeg", "-hide_banner", "-encoders"], text=True)
+    gpu = subprocess.run(
+        ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+        capture_output=True, text=True, check=False,
+    ) if shutil.which("nvidia-smi") else None
+    use_nvenc = gpu is not None and gpu.returncode == 0 and bool(gpu.stdout.strip()) and "hevc_nvenc" in encoders
+    codec = ["-c:v", "hevc_nvenc", "-cq", "20"] if use_nvenc else ["-c:v", "libx265", "-crf", "19"]
+    pixel_format = "p010le" if use_nvenc else "yuv420p10le"
+    with tempfile.TemporaryDirectory(dir=directory) as temp:
+        staged = Path(temp) / destination.name
+        subprocess.run([
+            "ffmpeg", "-nostdin", "-v", "error", "-i", str(source),
+            "-map", "0:v:0", "-map", "0:a?", "-vf", f"hqdn3d,deband,format={pixel_format}",
+            *codec, "-profile:v", "main10", "-tag:v", "hvc1", "-c:a", "copy",
+            "-movflags", "+faststart", str(staged),
+        ], check=True)
+        report = probe(staged)
+        staged.rename(destination)
+    print(json.dumps({"encoder": codec[1], "file": str(destination), "video": report["video"]}, indent=2))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -79,9 +108,14 @@ def main() -> None:
     compare = commands.add_parser("compare")
     compare.add_argument("custom", type=Path)
     compare.add_argument("native", type=Path)
+    process = commands.add_parser("pro10")
+    process.add_argument("source", type=Path)
+    process.add_argument("directory", type=Path)
     args = parser.parse_args()
     if args.command == "import":
         import_originals(args.directory)
+    elif args.command == "pro10":
+        enhance(args.source, args.directory)
     else:
         print(json.dumps({"custom": probe(args.custom), "native": probe(args.native)}, indent=2))
 

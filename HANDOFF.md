@@ -2,13 +2,13 @@
 
 ## Active objective
 
-Finish phase 1 by recovering glasses-side DAT installation and verifying a session at the pinned SDK and firmware.
+Develop and validate the standalone camera and ring controls. Keep DAT 1.1.1 isolated pending repeatable stream tests.
 
 ## Git state
 
-- Branch: ai/codex/baseline
+- Branch: ai/codex/camera
 - Pinned upstream baseline: 8e1355459b8dd726c183edd8f681b93d5f2d2eea from https://github.com/KeonyRus/tupo_vision
-- Current checkpoint: run git rev-parse HEAD to obtain the SHA of the commit containing this entry. Expected working tree after checkpoint: clean. One checkout; no additional worktrees.
+- Current checkpoint: run git rev-parse HEAD to obtain the SHA of the commit containing this entry. Expected working tree after checkpoint: clean. SDK evaluation worktree: %USERPROFILE%\.codex\worktrees\dat-1.1.1\meta-vision-pro, ai/codex/dat-1.1.1 at c7beef1. Original rollback tag: rollback/working-dat-1.0.1 at bb95045.
 
 ## File Ownership & Locks
 
@@ -59,6 +59,18 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 
 Compare the certificate SHA-256 above before using adb install -r. The upstream published APK uses a different certificate. Preserve user data if an installed package has a signing conflict.
 
+## 2026-12-09 — Working hardware, camera, and SDK comparison
+
+- Owner reported Developer Mode verification, DAT install, and Tupo Vision working. ADB reconfirmed ASUS test phone on Android 15, Meta AI 300.0.0.34.163, firmware 130.0.0.221.460, persisted Developer Mode true, REGISTERED with one device, and runtime Wearables.isDevMode=true at standalone session start. Exact glasses-side DAT package version and physical indicator observation remain unrecorded.
+- Backed up the original signed APK both from disk and directly from the phone under %LOCALAPPDATA%\MetaVisionPro\backups. The two copies match the baseline SHA-256 above. Keep tupovision signing identity and use adb install -r with tupo-vision-phone-verified.apk for rollback. Baseline Git tag: rollback/working-dat-1.0.1.
+- Main camera branch keeps DAT 1.0.1. Added standalone camera screen and same-app registration/consent, surface preview, SDK resolution and FPS requests, observed resolution/FPS and session payload bitrate, original SDK HEIC or lossless PNG fallback, and video-only HEVC-to-MP4 remux. DAT sessions stop when the camera leaves the foreground. Camera and assistant sessions are mutually exclusive. No privacy settings or firmware changed.
+- Hardware capture on 1.0.1: HIGH / 15 requested gave 720 x 1280, approximately 15 fps. Captured a 120105-byte HEIC and a 34-frame HEVC clip. ffprobe video metadata: 472474 b/s, 2.2664 s, Main 8-bit/BT.709. FFmpeg decoded it without errors.
+- Separate DAT 1.1.1 branch and worktree: Meta release ac96bd4 documents the 500 kbps cap fix. Signed build and lint passed. Installed in-place, initial session hit SERVICE_LOST and timed out; retry streamed and recorded 82 frames, 720 x 1280, ~15 fps, 751005 b/s, 5.466 s, Main 8-bit/BT.709. FFmpeg decoded without errors. Test firmware remained 130.0.0.221.460. Restored the signed DAT 1.0.1 camera build with adb install -r. Final framing/staging revision built, passed lint, installed, and cold-launched. A follow-up MEDIUM / 30 request reached the permission flow but was declined, so capture at that setting remains unverified.
+- Compared to an existing Meta AI-exported phone clip: 1392 x 1856, ~30 fps, 14440142 b/s, HEVC Main 10, BT.2020/HLG, AAC. This is a metadata comparison from a different scene/date, not a controlled image-quality benchmark. Wait for matched native export to tighten comparison.
+- Ring input: binds a key from an Android external HID device, persists its device descriptor and single/double/hold mappings, defaults to Photo/Record/Gemini. Foreground only. Physical ring behavior, proprietary BLE GATT profiles, lock-screen input, and Gemini hot handoff are untested.
+- PC: tools/media_benchmark.py imports finished originals over ADB, compares FFprobe metadata, and writes a separate Pro 10-bit derivative with denoise/deband and NVENC when available. USB import and RTX 5070 Ti HEVC Main 10 export passed. Wireless transport, server, processing queue and return-to-phone workflow remain pending.
+- Modified project paths: SPEC.md, HANDOFF.md, app/src/main/java/com/keonyrus/tupovision/{MainActivity,Engine,CameraMode,HevcOutput,RingControls}.kt, tools/media_benchmark.py. No active file locks.
+
 ## Next Prompt Queue
 
-> Resume phase 1 at the DAT install blocker. Keep firmware 130.0.0.221.460 and the signed Tupo Vision APK. Stabilize the connected glasses and retry the Developer Mode DAT-only Install. Record the installed version, then retry the original conversation and compare its session result. Run the installed official CameraAccess control with user consent, capture MvpDatDiag and Android activity-result logs, test Start Session and Preview, and restore Tupo Vision's developer registration as needed. Stop at firmware prompts. Keep phase 2 gated on verified baseline behavior.
+> Resume ai/codex/camera. Verify staged recordings and alternate presets with consent granted, confirm the physical privacy LED, bind/test the actual ring, and compare a matched native clip. Keep firmware unchanged and DAT 1.1.1 on its evaluation branch. Build secure local transport and processing queue on top of the verified originals workflow.
