@@ -96,6 +96,11 @@ Compare the certificate SHA-256 above before using adb install -r. The upstream 
 - The upstream debug keystore appeared in old commits already reachable from the public fork's main. No signing artifact, media, API key, authentication token or new private device identifier was found in the outgoing changes. Firmware and camera safeguards remain unchanged.
 - Resume with a clean checkout of the intended development branch and git pull --ff-only. A verified milestone ends with an audit and explicit push to origin followed by remote SHA verification. Keep the rollback APK, private bundle, test media and signing credentials local.
 
+## 2026-12-09 — Published checkpoints and benchmark workflow
+
+- Published the three audited development branches and rollback tag to origin. Configured branch tracking. Remote refs matched local refs after push; main remained at upstream commit 8e13554.
+- Camera branch now supports python tools/media_benchmark.py benchmark NATIVE.mp4 DAT_1_0_1.mp4 DAT_1_1_1.mp4. It reports each clip's dimensions, rate, color tags, bitrate, audio and SHA-256 and rejects duplicate inputs. Verified with the existing three hardware recordings. The next capture milestone is a controlled matched low-light scene. No new recording was made during synchronization.
+
 ## Next Prompt Queue
 
 > Continue native-first acquisition. Compare repeat takes of the same fixed low-light scene at native settings and DAT HIGH/30 on the two branches. Evaluate shadow detail, highlight clipping, motion trails, and color using preserved originals and preview derivatives. Validate physical ring full-photo control and implement gallery playback and authenticated wireless original transfer. Keep the firmware and rollback checkpoints intact.
