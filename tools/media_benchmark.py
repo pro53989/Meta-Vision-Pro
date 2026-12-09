@@ -215,6 +215,10 @@ def main() -> None:
     compare = commands.add_parser("compare")
     compare.add_argument("custom", type=Path)
     compare.add_argument("native", type=Path)
+    benchmark = commands.add_parser("benchmark", help="Compare native and both DAT recordings in one report")
+    benchmark.add_argument("native", type=Path)
+    benchmark.add_argument("dat_1_0_1", type=Path)
+    benchmark.add_argument("dat_1_1_1", type=Path)
     process = commands.add_parser("pro10")
     process.add_argument("source", type=Path)
     process.add_argument("directory", type=Path)
@@ -235,6 +239,16 @@ def main() -> None:
         print(preserve(args.source, args.directory))
     elif args.command == "render":
         print(render(args.source, args.directory, args.preset, args.preview))
+    elif args.command == "benchmark":
+        clips = {
+            "native": args.native,
+            "dat_1_0_1": args.dat_1_0_1,
+            "dat_1_1_1": args.dat_1_1_1,
+        }
+        report = {label: probe(path) for label, path in clips.items()}
+        if len({entry["sha256"] for entry in report.values()}) != len(clips):
+            parser.error("Benchmark requires three distinct recordings")
+        print(json.dumps(report, indent=2))
     else:
         print(json.dumps({"custom": probe(args.custom), "native": probe(args.native)}, indent=2))
 
