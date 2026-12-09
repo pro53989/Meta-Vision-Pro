@@ -57,3 +57,7 @@ Evaluate FFmpeg, NVIDIA acceleration, Topaz integration where installed, and sui
 - Verify automatic reconnection, battery optimization, reliable background operation, error recovery, and repeatable APK builds.
 
 Record implementation and device verification in HANDOFF.md as each milestone progresses.
+
+## Cross-agent checkpoints
+
+Commit and synchronize verified milestones on tracked development branches. Read HANDOFF.md after switching and keep the SDK evaluation isolated. Review public history before pushing and compare the remote SHA to the verified local checkpoint.

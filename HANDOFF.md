@@ -6,9 +6,9 @@ Prioritize native originals, verified standalone photos, and measurable low-ligh
 
 ## Git state
 
-- Branch: ai/codex/camera
+- Development branches: ai/codex/baseline, ai/codex/camera, ai/codex/dat-1.1.1
 - Pinned upstream baseline: 8e1355459b8dd726c183edd8f681b93d5f2d2eea from https://github.com/KeonyRus/tupo_vision
-- Current checkpoint: run git rev-parse HEAD to obtain the SHA of the commit containing this entry. Expected working tree after checkpoint: clean. SDK evaluation worktree: %USERPROFILE%\.codex\worktrees\dat-1.1.1\meta-vision-pro, ai/codex/dat-1.1.1 at 5e3aa2e. Original rollback tag: rollback/working-dat-1.0.1 at bb95045.
+- Use git rev-parse HEAD and git status -sb for the current checkout. Verify all three branch tips against origin with git ls-remote. The rollback tag is rollback/working-dat-1.0.1.
 
 ## File Ownership & Locks
 
@@ -88,6 +88,13 @@ Compare the certificate SHA-256 above before using adb install -r. The upstream 
 - Effective policy in this desktop chat was approval_policy=never with unrestricted filesystem and network access. The user-level Codex config separately declares danger-full-access and on-request. Another session can use different effective settings. No project-level escalation requests were found and this audit used routine, non-elevated commands. Reuse authorized access for ADB, builds, device tests, Git, FFmpeg, Topaz and Resolve where available. Preserve independent device and app consent.
 - Prior prompts observed in this project included Android USB debugging authorization, physical unlock steps, and Meta AI camera consent. The standalone camera's repeated consent fallback was corrected in 8b8a504. No Codex approval dialog appeared during this audit.
 - Read-only GitHub check found only main at 8e13554 on the user's fork. The local development branches and rollback tag were absent there. The local origin points to KeonyRus/tupo_vision. Use the user's fork as the explicit destination if publication is requested. No remote refs were changed in this audit.
+
+## 2026-12-09 — Public synchronization preparation
+
+- origin is the Meta Vision Pro fork; upstream is KeonyRus/tupo_vision. Shared documents apply across baseline, camera and isolated DAT 1.1.1 checkouts.
+- Audited unpublished history. Replaced personal commit email with the account's GitHub noreply address and generalized local paths and the phone model in historical handoffs. Kept a verified local bundle and private refs containing the pre-public checkpoints. The public rollback tag points to the equivalent sanitized baseline. The verified rollback APK was preserved and its SHA-256 still matches the baseline.
+- The upstream debug keystore appeared in old commits already reachable from the public fork's main. No signing artifact, media, API key, authentication token or new private device identifier was found in the outgoing changes. Firmware and camera safeguards remain unchanged.
+- Resume with a clean checkout of the intended development branch and git pull --ff-only. A verified milestone ends with an audit and explicit push to origin followed by remote SHA verification. Keep the rollback APK, private bundle, test media and signing credentials local.
 
 ## Next Prompt Queue
 
