@@ -14,7 +14,7 @@ Prioritize native originals, verified standalone photos, and measurable low-ligh
 
 ### Currently Locked
 
-- None. Codex released the native-media milestone locks.
+- None. Codex released the permissions and GitHub audit lock.
 
 ## 2026-12-09 — Codex baseline
 
@@ -82,6 +82,12 @@ Compare the certificate SHA-256 above before using adb install -r. The upstream 
 - tools/media_benchmark.py offers import-native and render presets original, low-light-pro, cinema-hdr, pro-log and cinema-4k. Use render PRESET SOURCE DIRECTORY --preview for an up-to-eight-second derivative. PC tests on native HLG verified SHA-preserved Original, Vulkan libplacebo and NVENC Main 10, matching AAC payload on the short full-length source, explicit Rec.709 SDR for Low Light Pro, and Rec.2100 HLG for Cinema HDR and aspect-preserving 4K (2866 x 3840 for the benchmark clip). Low Light Pro uses temporal denoise, deband, dynamic peak mapping, local contrast recovery, and bounded clip-level shadow lift and chroma adjustment. Shot-by-shot exposure tuning and quality evaluation on controlled low-light material remain pending. Pro LOG creates a byte-identical source and Resolve color management recipe, not rendered LOG. See https://documents.blackmagicdesign.com/UserManuals/DaVinci-Resolve-20-Colorist-Guide.pdf.
 - Restored the signed DAT 1.0.1 development APK after testing the SDK branch. Original rollback tag and APK unchanged. Additional pre-strategy camera APK backed up under %LOCALAPPDATA%\MetaVisionPro\backups\tupo-vision-camera-ef8bbe1.apk. PC artifacts under %LOCALAPPDATA%\MetaVisionPro\bench.
 - Modified project files: AGENTS.md, SPEC.md, ROADMAP.md, HANDOFF.md, tools/media_benchmark.py, app/src/main/java/com/keonyrus/tupovision/{CameraMode,MainActivity,NativeMedia,PreviewGrade,RingControls}.kt. assembleDebug and lintDebug passed.
+
+## 2026-12-09 — Permissions and GitHub audit
+
+- Effective policy in this desktop chat was approval_policy=never with unrestricted filesystem and network access. The user-level Codex config separately declares danger-full-access and on-request. Another session can use different effective settings. No project-level escalation requests were found and this audit used routine, non-elevated commands. Reuse authorized access for ADB, builds, device tests, Git, FFmpeg, Topaz and Resolve where available. Preserve independent device and app consent.
+- Prior prompts observed in this project included Android USB debugging authorization, physical unlock steps, and Meta AI camera consent. The standalone camera's repeated consent fallback was corrected in 8b8a504. No Codex approval dialog appeared during this audit.
+- Read-only GitHub check found only main at 8e13554 on the user's fork. The local development branches and rollback tag were absent there. The local origin points to KeonyRus/tupo_vision. Use the user's fork as the explicit destination if publication is requested. No remote refs were changed in this audit.
 
 ## Next Prompt Queue
 
