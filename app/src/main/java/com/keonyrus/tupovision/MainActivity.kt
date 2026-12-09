@@ -91,14 +91,47 @@ class MainActivity : ComponentActivity() {
         }
       }
 
+  private var cameraOpen by mutableStateOf(false)
+  private val ring by lazy { RingControls(this) }
+
+  override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean =
+      (cameraOpen && ring.handle(event)) || super.onKeyDown(keyCode, event)
+
+  override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean =
+      (cameraOpen && ring.handle(event)) || super.onKeyUp(keyCode, event)
+
+  internal fun startGeminiFromRing() {
+    CameraMode.stop()
+    cameraOpen = false
+    Engine.setLiveMode(true)
+    Engine.start(::requestWearablesPermission)
+  }
+
+  override fun onStop() {
+    CameraMode.stopIfStreaming()
+    ring.cancel()
+    super.onStop()
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     setContent {
       val state by Engine.state.collectAsStateWithLifecycle()
+      val bluetoothGranted = checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
+          android.content.pm.PackageManager.PERMISSION_GRANTED
       MaterialTheme(colorScheme = darkColorScheme(primary = Accent, onPrimary = Color.Black)) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-          Screen(
+          if (cameraOpen) CameraScreen(
+              context = this,
+              registered = state.registered,
+              bluetoothGranted = bluetoothGranted,
+              onPermissions = { androidPermissions.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT)) },
+              onRegister = { Engine.register(this) },
+              onBack = { ring.cancel(); cameraOpen = false },
+              request = ::requestWearablesPermission,
+              ring = ring,
+          ) else Screen(
               state = state,
               onGrantPermissions = ::requestAndroidPermissions,
               onInstallMetaAi = ::openMetaAiInStore,
@@ -106,6 +139,7 @@ class MainActivity : ComponentActivity() {
               onUnregister = { Engine.unregister(this) },
               onSignIn = { Engine.signIn(this) },
               onStart = { Engine.start(::requestWearablesPermission) },
+              onCamera = { cameraOpen = true },
               onCopyLog = ::copyLog,
               onNotificationAccess = ::openNotificationAccess,
           )
@@ -156,6 +190,7 @@ private fun Screen(
     onUnregister: () -> Unit,
     onSignIn: () -> Unit,
     onStart: () -> Unit,
+    onCamera: () -> Unit,
     onCopyLog: () -> Unit,
     onNotificationAccess: () -> Unit,
 ) {
@@ -168,6 +203,7 @@ private fun Screen(
       verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     Text("Tupo Vision", style = MaterialTheme.typography.headlineSmall)
+    OutlinedButton(onClick = onCamera) { Text("Glasses camera") }
 
     val error = state.error
     if (error != null) {
