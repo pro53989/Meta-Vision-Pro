@@ -13,3 +13,8 @@ local.properties
 *.keystore
 *.jks
 *.p12
+
+# Local credentials
+.env
+.env.*
+!.env.example

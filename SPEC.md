@@ -1,0 +1,13 @@
+# Meta Vision Pro specification
+
+Build an Android companion for Ray-Ban Meta Wayfarer on the MIT-licensed Tupo Vision foundation. Preserve the upstream ChatGPT and Gemini Live paths, Android consent flows, and glasses camera indicators. The active milestone is the original upstream build and hands-on baseline described in ROADMAP.md.
+
+## Target environment
+
+- Ray-Ban Meta Wayfarer, firmware 130.0.0.221.460
+- Meta AI Android app 300.0.0.34.163
+- Android phone connected to Windows over USB
+- Bluetooth finger ring controller
+- NVIDIA GPU for local processing
+
+Keep original media and store enhanced outputs separately. Verify the SDK and real device capabilities before changing dependencies or exposing controls. Keep credentials outside the repository. See AGENTS.md for mandatory development rules and HANDOFF.md for evidence and resumption.
