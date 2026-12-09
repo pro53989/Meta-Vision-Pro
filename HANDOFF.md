@@ -69,3 +69,8 @@ Compare the certificate SHA-256 above before using adb install -r. The upstream 
 
 
 - Hardware 2026-12-09: signed camera evaluation installed in-place. Developer Mode true. First preview paused with DAT SERVICE_LOST on the Bluetooth connection and timed out. Retry streamed 720 x 1280 at about 15 fps, and a 5.47 s 82-frame HEVC clip decoded without FFmpeg errors at 751005 b/s. No firmware update. Evaluation is separate from the camera development branch.
+
+## HIGH/30 native-strategy evaluation
+
+- Updated the camera code to match camera branch checkpoint 6906d4a for comparison. Signed DAT 1.1.1 build installed and streamed on firmware 130.0.0.221.460. HIGH/30 recording saved 720 x 1280 at 30.00 fps, 747134 b/s, 8.17 seconds. FFmpeg decoded the full clip successfully. Restored the DAT 1.0.1 development APK after the comparison.
+- No active file locks.

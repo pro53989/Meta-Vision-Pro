@@ -15,7 +15,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.*
 
 internal enum class RingAction(val label: String) {
-  PHOTO("Photo"), VIDEO("Record"), GEMINI("Gemini"), NONE("Off"),
+  PHOTO("Photo"), VIDEO("Record"), GEMINI("Gemini"), FULL_PHOTO("Full photo · idle"), NONE("Off"),
 }
 
 internal class RingControls(private val context: MainActivity) {
@@ -102,6 +102,7 @@ internal class RingControls(private val context: MainActivity) {
       RingAction.PHOTO -> CameraMode.photo(context)
       RingAction.VIDEO -> CameraMode.toggleRecording(context)
       RingAction.GEMINI -> context.startGeminiFromRing()
+      RingAction.FULL_PHOTO -> context.fullPhotoFromRing()
       RingAction.NONE -> Unit
     }
   }
