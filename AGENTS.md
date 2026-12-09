@@ -10,3 +10,5 @@
 - Prioritize native originals and verifiable image quality. Keep viewfinder grading display-only, preserve original HLG and audio, and validate color tags on every derivative.
 
 - Commit verified milestones and push the checked-out development branch to its tracked branch on origin. The public fork is https://github.com/pro53989/Meta-Vision-Pro.git and upstream is the original Tupo Vision repository. Audit new commits and metadata before publication. Keep private recordings, device identifiers, secrets, signing material and personal paths local. Preserve main and rollback refs. Keep the shared roadmap and handoff current across active branches.
+
+- Keep AI Workspace media, instructions, job history and CLI credentials local and out of Git. Use official authenticated CLI interfaces, fail closed on unavailable restrictions, and limit automated media execution to approved presets. Keep native editor handoffs inside the designated job folder.

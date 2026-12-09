@@ -14,7 +14,7 @@ Prioritize native originals, verified standalone photos, and measurable low-ligh
 
 ### Currently Locked
 
-- None. Codex released the permissions and GitHub audit lock.
+- None.
 
 ## 2026-12-09 — Codex baseline
 
@@ -100,6 +100,15 @@ Compare the certificate SHA-256 above before using adb install -r. The upstream 
 
 - Published the three audited development branches and rollback tag to origin. Configured branch tracking. Remote refs matched local refs after push; main remained at upstream commit 8e13554.
 - Camera branch now supports python tools/media_benchmark.py benchmark NATIVE.mp4 DAT_1_0_1.mp4 DAT_1_1_1.mp4. It reports each clip's dimensions, rate, color tags, bitrate, audio and SHA-256 and rejects duplicate inputs. Verified with the existing three hardware recordings. The next capture milestone is a controlled matched low-light scene. No new recording was made during synchronization.
+
+## 2026-12-09 — AI Workspace USB handoff
+
+- Android: AI Workspace on the home screen opens the system photo/video picker, accepts typed or platform-dictated instructions, queues the gallery original, lists retained jobs, displays phase and agent availability, and accepts explicit processing approval. Returned files are verified by SHA-256 before document-picker export.
+- PC: from the camera checkout run python tools/agent_workspace.py doctor and python tools/agent_workspace.py watch. Run a single bridge with an authorized USB phone. Default local job root is %LOCALAPPDATA%\MetaVisionPro\jobs. For multiple devices pass --serial locally. The bridge stores TASK.md, task.json, metadata.json, history.jsonl, status.json, proposals, processed request markers and separate results. An interrupted operation is recorded so a new request can retry.
+- Agent adapters use Codex CLI and Antigravity CLI with installed authentication. On this Windows host both logins were detected, but the restrictive Codex profile was rejected by the Windows sandbox and dispatch remains disabled. Antigravity successfully planned a synthetic job with file, command, MCP and web actions denied. Only typed/dictated task text, metadata and prior handoff summaries go to the selected provider. Run approved presets through the local Python/FFmpeg broker.
+- Topaz Video AI and Resolve were detected. For a manual handoff use python tools/agent_workspace.py open-tool --job ID --tool "DaVinci Resolve" or "Topaz Video AI", export a result into that job folder, then use python tools/agent_workspace.py return-media --job ID --media PATH. These are owner-operated UI workflows, not agent-controlled editor integrations.
+- Verified synthetic USB round trip through the real phone app-private storage: original import, authenticated Antigravity plan, explicit approval request, result returned to phone with an identical SHA-256, and repeated polling did not rerun the request. Deleted only the synthetic phone job afterward. Gallery, speech and Save result UI still need hands-on verification. Background-launch policy blocked leaving a hidden watcher running. Use the foreground watch command when processing jobs.
+- Modified: .gitignore, AGENTS.md, SPEC.md, ROADMAP.md, HANDOFF.md, app/src/main/java/com/keonyrus/tupovision/{MainActivity,AgentWorkspace}.kt, tools/{agent_workspace,media_benchmark}.py. Firmware, privacy settings, original media and rollback tag/APK preserved.
 
 ## Next Prompt Queue
 
