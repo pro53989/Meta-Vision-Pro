@@ -67,6 +67,6 @@ Commit and synchronize verified milestones on tracked development branches. Read
 
 ## AI Workspace handoff
 
-- Use the Android gallery picker and typed or dictated task instructions. The authorized USB bridge stages an original, manifest, probe metadata, agent proposals, and history in a local job folder.
+- Use the Android gallery picker and typed or dictated task instructions. The authorized USB or paired wireless debugging bridge stages an original, manifest, probe metadata, agent proposals, and history in a local job folder.
 - Validate authenticated Codex and Antigravity per host. Approve enumerated presets on the phone and return hashed results. Use manual PC handoffs for Topaz Video AI and DaVinci Resolve until their supported scoped integration is verified.
-- Test gallery and speech UI, job restart/recovery, constrained Codex on a supported host, and reconnect behavior. Add wireless transport and interactive agent conversations only after this workflow is reliable.
+- Test gallery and speech UI, job restart/recovery, constrained Codex on a supported host, and reconnect behavior. Validate full wireless job round trips and address changes with the remembered phone before adding interactive conversations.
