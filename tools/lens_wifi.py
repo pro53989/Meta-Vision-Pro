@@ -18,12 +18,12 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from media_benchmark import digest, render
+from media_benchmark import TOPAZ_PRESET, digest, render
 
 PORT = 48716
 ROOT = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "MetaVisionPro" / "wifi"
 MODES = ("original", "steady-color", "auto-light", "low-light-pro", "cinema-hdr",
-         "studio-finish", "studio-4k", "studio-sdr")
+         "studio-finish", "studio-4k", "studio-sdr", TOPAZ_PRESET)
 ROUTE = re.compile(r"/([a-z0-9-]+)/([a-f0-9]{64})[.](mp4|mov|mkv|webm|jpg|jpeg|png|heic|heif|webp)")
 
 

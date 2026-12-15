@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -100,9 +101,10 @@ def enhance(source: Path, directory: Path) -> None:
     print(json.dumps({"encoder": codec[1], "file": str(destination), "video": report["video"]}, indent=2))
 
 
+TOPAZ_PRESET = "topaz-proteus-4k"
 STUDIO_PRESETS = ("studio-finish", "studio-4k", "studio-sdr")
 PRESETS = ("original", "steady-color", "auto-light", "low-light-pro", "cinema-hdr",
-           "pro-log", "cinema-4k", *STUDIO_PRESETS)
+           "pro-log", "cinema-4k", *STUDIO_PRESETS, TOPAZ_PRESET)
 
 
 def audio_stream_hashes(path: Path) -> bytes:
@@ -110,6 +112,70 @@ def audio_stream_hashes(path: Path) -> bytes:
         "ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-map", "0:a",
         "-c:a", "copy", "-f", "streamhash", "-",
     ])
+
+
+def local_topaz() -> tuple[Path, Path] | None:
+    if os.name != "nt":
+        return None
+    install = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+    data = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
+    vendor = Path("Topaz Labs LLC") / "Topaz Video AI"
+    executable = install / vendor / "ffmpeg.exe"
+    models = data / vendor / "models"
+    if not executable.is_file() or not (models / "prob-4.json").is_file():
+        return None
+    if not any(models.glob("prob-v4-*.tz")):
+        return None
+    return executable, models
+
+
+def render_topaz(source: Path, directory: Path, original: dict, preview: bool) -> Path:
+    installation = local_topaz()
+    if installation is None:
+        raise ValueError("Topaz Video AI with cached Proteus models is required")
+    executable, models = installation
+    video = original["video"]
+    tags = tuple(video[key] for key in ("color_primaries", "color_transfer", "color_space", "color_range"))
+    if tags != ("bt709", "bt709", "bt709", "tv"):
+        raise ValueError("Topaz Proteus 4K requires limited-range Rec.709 SDR. Use Studio 4K for HLG.")
+    factor = 3840 / max(video["width"], video["height"])
+    width = round(video["width"] * factor / 2) * 2
+    height = round(video["height"] * factor / 2) * 2
+    directory.mkdir(parents=True, exist_ok=True)
+    suffix = "-preview" if preview else ""
+    target = directory / f"{source.stem}-{TOPAZ_PRESET}{suffix}.mp4"
+    if target.exists():
+        raise FileExistsError(target)
+    environment = dict(os.environ, TVAI_MODEL_DIR=str(models), TVAI_MODEL_DATA_DIR=str(models))
+    filters = (f"tvai_up=model=prob-4:scale=0:w={width}:h={height}:device=0:vram=0.65:download=0"
+               ":estimate=8:compression=0.15:details=0.12:noise=0.05:blend=0.1"
+               f",scale=w={width}:h={height}:flags=lanczos,format=p010le")
+    with tempfile.TemporaryDirectory(dir=directory) as temp:
+        staged = Path(temp) / target.name
+        subprocess.run([
+            str(executable), "-nostdin", "-v", "error", "-i", str(source),
+            *(["-t", "8"] if preview else []),
+            "-map", "0:v:0", "-map", "0:a?", "-vf", filters, "-fps_mode", "passthrough",
+            "-c:v", "hevc_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", "16", "-b:v", "0",
+            "-profile:v", "main10", "-tag:v", "hvc1", "-colorspace", "bt709",
+            "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+            "-c:a", "copy", "-movflags", "+faststart", str(staged),
+        ], check=True, env=environment, cwd=executable.parent, timeout=900)
+        report = probe(staged)
+        encoded = report["video"]
+        if (encoded["width"], encoded["height"], encoded["profile"]) != (width, height, "Main 10"):
+            raise ValueError("Unexpected Topaz export dimensions or bit depth")
+        if tuple(encoded[key] for key in ("color_primaries", "color_transfer", "color_space", "color_range")) != tags:
+            raise ValueError("Topaz output color tags changed")
+        if digest(source) != original["sha256"] or report["audio"] != original["audio"]:
+            raise ValueError("Original or audio verification failed")
+        if not preview:
+            if video["nb_frames"] and encoded["nb_frames"] != video["nb_frames"]:
+                raise ValueError("Topaz output frame count changed")
+            if original["audio"] and audio_stream_hashes(source) != audio_stream_hashes(staged):
+                raise ValueError("Topaz output audio payload changed")
+        staged.rename(target)
+    return target
 
 
 def preserve(source: Path, directory: Path) -> Path:
@@ -182,6 +248,8 @@ def render(source: Path, directory: Path, preset: str, preview: bool) -> Path:
     if preset == "original":
         return preserve(source, directory)
     original = probe(source)
+    if preset == TOPAZ_PRESET:
+        return render_topaz(source, directory, original, preview)
     video = original["video"]
     assert isinstance(video, dict)
     signal = tuple(video[key] for key in ("color_primaries", "color_transfer", "color_space", "color_range"))

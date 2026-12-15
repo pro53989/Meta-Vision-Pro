@@ -297,6 +297,7 @@ internal fun AgentWorkspaceScreen(context: Context, initialMedia: Uri?, onBack: 
             "cinema-hdr" to "Cinema HDR",
             "pro-log" to "Prepare for Resolve",
             "cinema-4k" to "Cinema 4K",
+            "topaz-proteus-4k" to "Topaz Proteus · 4K SDR",
             "studio-finish" to "Studio Finish · same resolution",
             "studio-4k" to "Studio 4K · keep source color",
             "studio-sdr" to "Studio SDR · Rec.709",
@@ -321,6 +322,7 @@ internal fun AgentWorkspaceScreen(context: Context, initialMedia: Uri?, onBack: 
             title = { Text(label) },
             text = { Text(when (id) {
               "steady-color" -> "Reduce exposure and color shifts in a separate copy. Best with steady framing. Scene changes can affect the result."
+              "topaz-proteus-4k" -> "Use the installed Topaz Proteus model to clean up and upscale a Rec.709 video. For HLG, choose Studio 4K."
               "studio-4k" -> "Denoise and upscale to a 3840-pixel long edge. Keep the aspect ratio, audio and source dynamic range."
               "studio-sdr" -> "Create a Rec.709 delivery copy. HLG originals are tone-mapped."
               "auto-light" -> "Measure the opening scene. Dark clips get an SDR low-light copy. Other clips return unchanged."

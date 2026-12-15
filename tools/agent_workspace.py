@@ -17,7 +17,7 @@ import threading
 from phone_link import PhoneLink
 from datetime import datetime, timezone
 
-from media_benchmark import PRESETS, digest, probe, render
+from media_benchmark import PRESETS, TOPAZ_PRESET, digest, local_topaz, probe, render
 
 PACKAGE = "com.keonyrus.tupovision"
 PHONE_ROOT = "files/agent_jobs"
@@ -127,7 +127,8 @@ def detect() -> dict[str, object]:
             except (ValueError, OSError, subprocess.TimeoutExpired):
                 state["reason"] = "Authentication or sandbox probe unavailable"
         agents[label] = state
-    return {"agents": agents, "tools": {name: bool(path) for name, path in tool_paths().items()}, "presets": PRESETS}
+    presets = tuple(preset for preset in PRESETS if preset != TOPAZ_PRESET or local_topaz())
+    return {"agents": agents, "tools": {name: bool(path) for name, path in tool_paths().items()}, "presets": presets}
 
 
 class Phone:
@@ -248,7 +249,7 @@ def prompt(job: Path) -> str:
         "Propose one media processing plan. Do not call tools. Use only the supplied task context. "
         "The owner will approve any processing. Return JSON with keys preset and summary. "
         f"Preset must be one of {', '.join(PRESETS)}. For a still or unsupported signal choose original. "
-        "Topaz and Resolve are manual handoffs; describe them in summary when appropriate. "
+        "Topaz Proteus 4K is a local preset for verified Rec.709 SDR. Other Topaz work and Resolve work are manual handoffs. "
         "Keep the summary under 1200 characters.\n"
         + json.dumps({"instructions": task, "technical_metadata": metadata, "prior_handoff": previous,
                       "available_pc_tools": [name for name, path in tool_paths().items() if path]}, ensure_ascii=False)

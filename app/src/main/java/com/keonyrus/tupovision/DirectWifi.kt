@@ -177,6 +177,7 @@ internal fun WifiAction(file: File) {
     if (paired) {
       val modes = mutableMapOf("original" to "Back up original")
       if (file.isMovie()) modes.putAll(mapOf(
+        "topaz-proteus-4k" to "Topaz Proteus · 4K SDR",
         "studio-finish" to "Studio Finish · same resolution",
         "studio-sdr" to "Studio SDR · Rec.709",
         "cinema-hdr" to "Cinema HDR · HLG source",
