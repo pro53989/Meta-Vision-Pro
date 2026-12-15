@@ -6,6 +6,7 @@ import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.*
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import java.io.File
@@ -139,28 +140,51 @@ internal fun WifiAction(file: File) {
           .getOrElse { "Invalid pairing file" }
     }
   }
-  OutlinedButton(enabled = !busy, onClick = { open = true }) { Text("Direct Wi-Fi") }
-  DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-    if (DirectWifi.config(context).isFile) {
-      val modes = mutableMapOf("original" to "Back up original")
-      if (file.isMovie()) modes.putAll(mapOf("steady-color" to "Steady Color", "auto-light" to "Auto Low Light", "low-light-pro" to "Low Light Pro"))
-      for ((mode, name) in modes) DropdownMenuItem(text = { Text("Send to PC · $name") }, onClick = {
-        open = false
-        busy = true
-        message = "Checking original…"
-        scope.launch {
-          try {
-            val copy = withContext(Dispatchers.IO) { DirectWifi.send(context, file, mode) { message = it } }
-            if (copy != null) {
-              history.edit().putString(file.name, copy.name).apply()
-              result = copy
-            }
-            message = if (copy == null) "Verified on PC · original retained" else "Processed copy ready"
-          } catch (e: Exception) {
-            message = "Transfer failed. Check Vanta Lens Wi-Fi on the PC and input color tags."
-          } finally { busy = false }
+  fun finish(mode: String) {
+    open = false
+    busy = true
+    message = "Checking original…"
+    scope.launch {
+      try {
+        val copy = withContext(Dispatchers.IO) { DirectWifi.send(context, file, mode) { message = it } }
+        if (copy != null) {
+          history.edit().putString(file.name, copy.name).apply()
+          result = copy
+          review = true
         }
-      })
+        message = if (copy == null) "Verified on PC · original retained" else "Processed copy ready"
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        message = "Transfer or processing failed. Check the Vanta Lens Wi-Fi window on your PC."
+      } finally {
+        busy = false
+      }
+    }
+  }
+  val paired = DirectWifi.config(context).isFile
+  if (paired && file.isMovie()) {
+    Button(enabled = !busy, onClick = { finish("studio-4k") }, modifier = androidx.compose.ui.Modifier.fillMaxWidth()) {
+      Text(if (busy) "Finishing on PC…" else "Finish on PC · 4K")
+    }
+    Text("Clean up and upscale. Keeps HLG for HDR originals and saves a separate copy.",
+        style = MaterialTheme.typography.bodySmall)
+  }
+  OutlinedButton(enabled = !busy, onClick = { open = true }) {
+    Text(if (paired && file.isMovie()) "More PC presets" else "Direct Wi-Fi")
+  }
+  DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+    if (paired) {
+      val modes = mutableMapOf("original" to "Back up original")
+      if (file.isMovie()) modes.putAll(mapOf(
+        "studio-finish" to "Studio Finish · same resolution",
+        "studio-sdr" to "Studio SDR · Rec.709",
+        "cinema-hdr" to "Cinema HDR · HLG source",
+        "steady-color" to "Steady Color",
+        "auto-light" to "Auto Low Light",
+        "low-light-pro" to "Low Light Pro",
+      ))
+      for ((mode, name) in modes) DropdownMenuItem(text = { Text(name) }, onClick = { finish(mode) })
     }
     DropdownMenuItem(text = { Text("Pair with trusted PC file") }, onClick = {
       open = false

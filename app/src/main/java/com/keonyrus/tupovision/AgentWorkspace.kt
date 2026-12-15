@@ -39,7 +39,7 @@ internal object AgentJobs {
   fun json(path: File): JSONObject? =
       runCatching { JSONObject(path.readText()) }.getOrNull()
 
-  fun create(context: Context, uri: Uri, instructions: String): File {
+  fun create(context: Context, uri: Uri, instructions: String, preset: String? = null): File {
     val extension = when (context.contentResolver.getType(uri)) {
       "video/mp4" -> "mp4"
       "video/quicktime" -> "mov"
@@ -65,11 +65,14 @@ internal object AgentJobs {
       }
       check(count > 0L) { "The selected file is empty" }
       val checksum = hash.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+      if (preset != null) request(directory, "render-preset", "preset", preset)
       writeJson(File(directory, "task.json"), JSONObject().put("media", name)
           .put("instructions", instructions.trim()).put("sha256", checksum))
     } catch (error: Exception) {
       target.delete()
-      File(directory, "requests").delete()
+      val requests = File(directory, "requests")
+      requests.listFiles().orEmpty().forEach { it.delete() }
+      requests.delete()
       directory.delete()
       throw error
     }
@@ -216,14 +219,15 @@ internal fun AgentWorkspaceScreen(context: Context, initialMedia: Uri?, onBack: 
               .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag()))
         }.onFailure { message = "Speech recognition is unavailable" }
       }) { Text("Dictate instructions") }
-      Button(enabled = media != null && instructions.isNotBlank() && !pending, onClick = {
-        val selected = media ?: return@Button
+      fun enqueue(preset: String? = null) {
+        val selected = media ?: return
         pending = true
         message = "Copying gallery original"
-        val task = instructions
+        val task = if (preset == "studio-4k") "Studio 4K finish. Keep the original and source color range. Clean up noise and preserve audio."
+          else instructions
         scope.launch {
           try {
-            job = withContext(Dispatchers.IO) { AgentJobs.create(context, selected, task) }
+            job = withContext(Dispatchers.IO) { AgentJobs.create(context, selected, task, preset) }
             media = null
             instructions = ""
             message = ""
@@ -233,7 +237,18 @@ internal fun AgentWorkspaceScreen(context: Context, initialMedia: Uri?, onBack: 
             pending = false
           }
         }
-      }) { Text("Queue for PC") }
+      }
+      if (media?.let { context.contentResolver.getType(it)?.startsWith("video/") } == true) {
+        val studioSupported = capabilities?.optJSONArray("presets")?.toString()?.contains("\"studio-4k\"") == true
+        Button(enabled = !pending && studioSupported, onClick = { enqueue("studio-4k") }) {
+          Text("Finish on PC · 4K")
+        }
+        if (!studioSupported) Text("Start the updated Vanta Lens Bridge to use Studio Finish.",
+            style = MaterialTheme.typography.bodySmall)
+      }
+      OutlinedButton(enabled = media != null && instructions.isNotBlank() && !pending, onClick = { enqueue() }) {
+        Text("Queue for PC")
+      }
       if (!pending && jobs.isNotEmpty()) {
         Text("Processing history", style = MaterialTheme.typography.titleMedium)
         jobs.forEach { saved ->
@@ -282,6 +297,9 @@ internal fun AgentWorkspaceScreen(context: Context, initialMedia: Uri?, onBack: 
             "cinema-hdr" to "Cinema HDR",
             "pro-log" to "Prepare for Resolve",
             "cinema-4k" to "Cinema 4K",
+            "studio-finish" to "Studio Finish · same resolution",
+            "studio-4k" to "Studio 4K · keep source color",
+            "studio-sdr" to "Studio SDR · Rec.709",
         )
         Box {
           OutlinedButton(enabled = ready, onClick = { presetMenu = true }) { Text("Choose PC preset") }
@@ -303,6 +321,8 @@ internal fun AgentWorkspaceScreen(context: Context, initialMedia: Uri?, onBack: 
             title = { Text(label) },
             text = { Text(when (id) {
               "steady-color" -> "Reduce exposure and color shifts in a separate copy. Best with steady framing. Scene changes can affect the result."
+              "studio-4k" -> "Denoise and upscale to a 3840-pixel long edge. Keep the aspect ratio, audio and source dynamic range."
+              "studio-sdr" -> "Create a Rec.709 delivery copy. HLG originals are tone-mapped."
               "auto-light" -> "Measure the opening scene. Dark clips get an SDR low-light copy. Other clips return unchanged."
               else -> "Run this preset on the PC using a copy of your original?"
             }) },

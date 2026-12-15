@@ -147,7 +147,7 @@ internal fun LensDashboard(state: UiState, camera: () -> Unit, workspace: () -> 
       }
       if (CameraMode.handsFree) {
         Text(if (CameraMode.handsReady) CameraMode.bufferLine.ifEmpty { "Whistle controls ready" }
-            else "Armed · waiting for glasses", color = Color.White, style = MaterialTheme.typography.bodySmall)
+            else if (CameraMode.pausedForMeta) "Paused for Meta capture" else "Armed · waiting for glasses", color = Color.White, style = MaterialTheme.typography.bodySmall)
       }
       if (prefs.flag("art",true)) GlassesArt(Modifier.fillMaxWidth().height(if (prefs.flag("dense")) 90.dp else 118.dp))
       Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {

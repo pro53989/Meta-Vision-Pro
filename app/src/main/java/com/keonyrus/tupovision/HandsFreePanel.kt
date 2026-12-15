@@ -76,6 +76,12 @@ internal fun HandsFreePanel(options: CameraOptions, request: suspend (Permission
     if (needed.isEmpty()) launchMode() else permissions.launch(needed.toTypedArray())
   }
   if (CameraMode.handsFree) {
+    OutlinedButton(onClick = {
+      if (CameraMode.pausedForMeta) CameraMode.resumeAfterMeta() else CameraMode.pauseForMeta()
+    }, modifier = Modifier.fillMaxWidth()) {
+      Text(if (CameraMode.pausedForMeta) "Resume Vanta" else if (CameraMode.recording)
+        "Save clip & pause for Meta" else "Pause for Meta capture")
+    }
     OutlinedButton(onClick = { CameraMode.stop("Hands-free ended") }, modifier = Modifier.fillMaxWidth()) {
       Text(if (CameraMode.recording) "Save & end hands-free" else "End hands-free")
     }

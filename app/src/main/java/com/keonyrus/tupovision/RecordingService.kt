@@ -20,11 +20,13 @@ class RecordingService : Service() {
         .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE)
     val title = when {
       recording -> "Recording video"
+      CameraMode.pausedForMeta -> "Paused for Meta capture"
       CameraMode.handsReady -> "Hands-free ready"
       hands -> "Waiting for glasses"
       else -> "Connecting glasses"
     }
     val detail = when {
+      CameraMode.pausedForMeta -> "Use the glasses capture button, then resume Vanta"
       CameraMode.handsReady -> CameraMode.bufferLine.ifEmpty { "1 whistle video · 2 photo" }
       hands -> "Armed · watching the glasses connection"
       CameraMode.micActive -> "Microphone active · Tap to return"
@@ -33,9 +35,13 @@ class RecordingService : Service() {
     val builder = Notification.Builder(this, "video").setSmallIcon(R.drawable.ic_stat)
         .setContentTitle("Vanta Lens · $title").setContentText(detail).setContentIntent(open)
         .setOngoing(true).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_SERVICE)
-    if (CameraMode.handsReady) {
-      builder.addAction(Notification.Action.Builder(null, if (recording) "Stop video" else "Record", command("video")).build())
-      builder.addAction(Notification.Action.Builder(null, "Photo", command("photo")).build())
+    if (hands) {
+      if (CameraMode.handsReady) {
+        builder.addAction(Notification.Action.Builder(null, if (recording) "Stop video" else "Record", command("video")).build())
+      }
+      val label = if (CameraMode.pausedForMeta) "Resume Vanta" else "Pause for Meta"
+      val action = if (CameraMode.pausedForMeta) "resume-vanta" else "pause-meta"
+      builder.addAction(Notification.Action.Builder(null, label, command(action)).build())
     }
     return builder.addAction(Notification.Action.Builder(null, if (hands) "End session" else "Stop recording",
         command("finish")).build()).build()
@@ -49,7 +55,11 @@ class RecordingService : Service() {
       return START_NOT_STICKY
     }
     if (action != null) {
-      CameraMode.handsAction(action)
+      when (action) {
+        "pause-meta" -> CameraMode.pauseForMeta()
+        "resume-vanta" -> CameraMode.resumeAfterMeta()
+        else -> CameraMode.handsAction(action)
+      }
       return START_NOT_STICKY
     }
     try {

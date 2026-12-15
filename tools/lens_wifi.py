@@ -22,8 +22,9 @@ from media_benchmark import digest, render
 
 PORT = 48716
 ROOT = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "MetaVisionPro" / "wifi"
-MODES = ("original", "steady-color", "auto-light", "low-light-pro")
-ROUTE = re.compile(r"/(original|steady-color|auto-light|low-light-pro)/([a-f0-9]{64})[.](mp4|mov|mkv|webm|jpg|jpeg|png|heic|heif|webp)")
+MODES = ("original", "steady-color", "auto-light", "low-light-pro", "cinema-hdr",
+         "studio-finish", "studio-4k", "studio-sdr")
+ROUTE = re.compile(r"/([a-z0-9-]+)/([a-f0-9]{64})[.](mp4|mov|mkv|webm|jpg|jpeg|png|heic|heif|webp)")
 
 
 def pair(root, address):

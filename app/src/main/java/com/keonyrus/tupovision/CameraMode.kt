@@ -71,6 +71,8 @@ internal object CameraMode {
     private set
   private var timeout: Job? = null
   private var lastConnectAttempt = 0L
+  var pausedForMeta by mutableStateOf(false)
+    private set
   private var everReady = false
   private var reconnectAttempts = 0
   var bufferLine by mutableStateOf("")
@@ -94,6 +96,7 @@ internal object CameraMode {
     }
     previewOptions = options
     handsFree = true
+    pausedForMeta = false
     controlsReady = false
     armedAt = SystemClock.elapsedRealtime()
     lastVideoAt = 0L
@@ -122,7 +125,7 @@ internal object CameraMode {
         if (active && !awaitingConsent && (!linked || cameraTimedOut)) {
           interrupted(if (linked) "Glasses stream stalled" else "Glasses disconnected")
         }
-        if (handsFree && !active && linked && RecordingService.active && now - lastConnectAttempt >= 3_000) {
+        if (handsFree && !pausedForMeta && !active && linked && RecordingService.active && now - lastConnectAttempt >= 3_000) {
           lastConnectAttempt = now
           if (everReady) reconnectAttempts++
           lastVideoAt = 0L
@@ -164,6 +167,22 @@ internal object CameraMode {
       app.getSystemService(android.os.VibratorManager::class.java).defaultVibrator.vibrate(
           android.os.VibrationEffect.createWaveform(timings, -1))
     }
+  }
+
+  fun pauseForMeta() {
+    if (!handsFree || pausedForMeta || awaitingConsent) return
+    pausedForMeta = true
+    closeCamera("Vanta paused · use the capture button on the glasses")
+    RecordingService.refresh()
+  }
+
+  fun resumeAfterMeta() {
+    if (!handsFree || !pausedForMeta) return
+    pausedForMeta = false
+    lastConnectAttempt = 0L
+    reconnectAttempts = 0
+    status = "Waiting for linked glasses"
+    RecordingService.refresh()
   }
 
   fun handsAction(action: String) {
@@ -562,6 +581,7 @@ internal object CameraMode {
     timeout = null
     val service = background || handsFree
     handsFree = false
+    pausedForMeta = false
     if (service) RecordingService.end(app)
     background = false
     closeCamera(message)
@@ -969,7 +989,12 @@ internal fun CameraScreen(
           modifier = Modifier.width(previewWidth).aspectRatio(CameraMode.aspect),
         )
         if (!CameraMode.streaming && !CameraMode.recording) {
-          StandbyFinder(if (CameraMode.active) "CONNECTING" else if (CameraMode.handsFree) "WAITING FOR GLASSES" else "STANDBY")
+          StandbyFinder(when {
+            CameraMode.pausedForMeta -> "META CAPTURE"
+            CameraMode.active -> "CONNECTING"
+            CameraMode.handsFree -> "WAITING FOR GLASSES"
+            else -> "STANDBY"
+          })
           Canvas(Modifier.matchParentSize().padding(20.dp)) {
             val mark = Color(0xFF525C64)
             val edge = 15.dp.toPx()
