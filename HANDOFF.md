@@ -231,6 +231,12 @@ On ai/codex/camera, updated Android capture and media screens, muxer, microphone
 - Verified the signed APK hash and cold launch on the paired phone. Enabled the opt-in on the phone for testing and left it enabled. Android reported an active, unsilenced phone mic and foreground service on Android Home. The notification showed Camera off and there were no new DAT stream starts during the idle check. End-to-end background whistle capture and task removal still need physical testing. All 23 JVM tests passed and lint reported zero errors and 51 warnings, including the wake lock duration warning for the until-stopped mode.
 - Files changed: CameraMode.kt, CameraOptions.kt, Engine.kt, HandsFreePanel.kt, LensDesign.kt, MainActivity.kt and RecordingService.kt.
 
+## 2026-12-15 — Double-whistle camera off, camera checkpoint ed186ee
+
+- While Hands-free is armed, two quick whistles save any complete recording and close the glasses camera. The mic returns to standby. The next single whistle starts a fresh clip from the first available frames. A double whistle during continuous preview switches the remainder of that session to mic-only mode and clears pre-record. Ending the session releases the microphone. The separate foreground Preview whistles setting retains its configurable photo binding.
+- Signed build, lint and 23 JVM tests passed, including double-whistle detection. Verified the installed APK hash, cold launch and camera-off notification with the microphone active on the paired phone. The live double-whistle stop and physical LED still need a glasses-on test. No SDK, firmware or indicator changes.
+- Changed CameraMode.kt, CameraOptions.kt, HandsFreePanel.kt and RecordingService.kt.
+
 ## Next Prompt Queue
 
 > With the owner present, test the right-temple pause/resume, a full case cycle in an armed session and the ring's Open preview action. Verify native-button coexistence through Meta import, then benchmark longer HLG footage on the PC. Keep firmware, indicators and rollback artifacts intact.
