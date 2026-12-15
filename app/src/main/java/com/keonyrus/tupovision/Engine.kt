@@ -63,6 +63,8 @@ enum class Phase(val label: String) {
 data class UiState(
     val metaInstalled: Boolean = false,
     val permissionsGranted: Boolean = false,
+    val bluetoothGranted: Boolean = false,
+    val connectionError: String? = null,
     val registration: String = "—",
     val registered: Boolean = false,
     val deviceCount: Int = 0,
@@ -190,6 +192,7 @@ object Engine {
       it.copy(
           metaInstalled = metaInstalled,
           permissionsGranted = granted,
+          bluetoothGranted = app.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED,
           mediaAccess = MediaWatch.hasAccess(app),
       )
     }
@@ -199,10 +202,17 @@ object Engine {
   /** The SDK may only be touched after Bluetooth permission is granted. */
   private fun ensureWearables() {
     if (wearablesReady) return
-    wearablesReady = true
-    Wearables.initialize(app).onFailure { error, _ ->
-      log("Glasses SDK failed to start: ${error.description}")
+    val failure: String? = Wearables.initialize(app).fold(
+        onSuccess = { null },
+        onFailure = { error, _ -> error.description },
+    )
+    if (failure != null) {
+      update { it.copy(connectionError = failure) }
+      log("Glasses SDK failed to start: $failure")
+      return
     }
+    wearablesReady = true
+    update { it.copy(connectionError = null) }
     scope.launch {
       Wearables.registrationState.collect { value ->
         update {

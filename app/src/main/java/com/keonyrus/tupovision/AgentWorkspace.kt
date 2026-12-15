@@ -120,6 +120,7 @@ internal fun AgentWorkspaceScreen(context: Context, onBack: () -> Unit) {
   var job by remember { mutableStateOf<File?>(null) }
   var jobs by remember { mutableStateOf<List<File>>(emptyList()) }
   var snapshot by remember { mutableStateOf<JSONObject?>(null) }
+  var online by remember { mutableStateOf(false) }
   var capabilities by remember { mutableStateOf<JSONObject?>(null) }
   var message by remember { mutableStateOf("") }
   var pending by remember { mutableStateOf(false) }
@@ -155,6 +156,10 @@ internal fun AgentWorkspaceScreen(context: Context, onBack: () -> Unit) {
         Triple(AgentJobs.list(context), selection?.let { AgentJobs.json(File(it, "status.json")) },
             AgentJobs.json(File(AgentJobs.root(context), "capabilities.json")))
       }
+      online = withContext(Dispatchers.IO) {
+        val pulse = File(AgentJobs.root(context), ".online").lastModified()
+        System.currentTimeMillis() - pulse in 0L..30_000L
+      }
       jobs = list
       if (state?.toString() != snapshot?.toString()) requestPending = false
       snapshot = state
@@ -181,8 +186,10 @@ internal fun AgentWorkspaceScreen(context: Context, onBack: () -> Unit) {
   ) {
     TextButton(onClick = onBack) { Text("Back") }
     Text("AI Workspace", style = MaterialTheme.typography.headlineSmall)
-    if (capabilities == null) Text("Connect USB and start the PC workspace bridge.")
-    else {
+    if (online) Text("● PC connected", color = Accent)
+    else Text("PC offline · Open Vanta Lens Bridge on your PC. Use the same Wi-Fi with Wireless debugging enabled, or connect USB. Jobs stay queued.")
+    if (online && capabilities == null) Text("Checking PC tools…")
+    if (online && capabilities != null) {
       val tools = capabilities?.optJSONObject("tools")
       if (tools != null) {
         val installed = tools.keys().asSequence().filter { tools.optBoolean(it) }.joinToString(", ")
@@ -240,7 +247,7 @@ internal fun AgentWorkspaceScreen(context: Context, onBack: () -> Unit) {
       Text(task?.optString("instructions").orEmpty())
       val sourceName = task?.optString("media").orEmpty()
       val phase = snapshot?.optString("phase").orEmpty()
-      Text(if (requestPending) "Request queued for PC" else snapshot?.optString("message") ?: "Waiting for USB transfer")
+      Text(if (requestPending) "Request queued for PC" else snapshot?.optString("message") ?: "Waiting for PC transfer")
       val ready = phase in setOf("ready", "approval", "complete", "error") && !requestPending
       Text("Starting an agent sends instructions and technical metadata to its provider. Media stays on your phone and PC.")
       for ((agent, label) in listOf("codex" to "Codex", "antigravity" to "Antigravity")) {

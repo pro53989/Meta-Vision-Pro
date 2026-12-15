@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
       }
 
   private var cameraOpen by mutableStateOf(false)
+  private var previewRequested = false
   private var workspaceOpen by mutableStateOf(false)
   private val ring by lazy { RingControls(this) }
 
@@ -129,15 +130,16 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     setContent {
       val state by Engine.state.collectAsStateWithLifecycle()
-      val bluetoothGranted = checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
-          android.content.pm.PackageManager.PERMISSION_GRANTED
       MaterialTheme(colorScheme = LensColors) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
           if (workspaceOpen) AgentWorkspaceScreen(this) { workspaceOpen = false }
           else if (cameraOpen) CameraScreen(
               context = this,
               registered = state.registered,
-              bluetoothGranted = bluetoothGranted,
+              bluetoothGranted = state.bluetoothGranted,
+              connectionError = state.connectionError,
+              linkedDevice = state.hasActiveDevice,
+              startPreview = previewRequested,
               onPermissions = { androidPermissions.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT)) },
               onRegister = { Engine.register(this) },
               onBack = { ring.cancel(); cameraOpen = false },
@@ -151,7 +153,9 @@ class MainActivity : ComponentActivity() {
               onUnregister = { Engine.unregister(this) },
               onSignIn = { Engine.signIn(this) },
               onStart = { Engine.start(::requestWearablesPermission) },
-              onCamera = { cameraOpen = true },
+              onCamera = { previewRequested = false; cameraOpen = true },
+              onPreview = { previewRequested = true; cameraOpen = true },
+              onBluetooth = { androidPermissions.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT)) },
               onWorkspace = { workspaceOpen = true },
               onCopyLog = ::copyLog,
               onNotificationAccess = ::openNotificationAccess,
@@ -204,6 +208,8 @@ private fun Screen(
     onSignIn: () -> Unit,
     onStart: () -> Unit,
     onCamera: () -> Unit,
+    onPreview: () -> Unit,
+    onBluetooth: () -> Unit,
     onWorkspace: () -> Unit,
     onCopyLog: () -> Unit,
     onNotificationAccess: () -> Unit,
@@ -216,7 +222,17 @@ private fun Screen(
               .padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    LensDashboard(state.hasActiveDevice, state.registered, onCamera, onWorkspace)
+    val (label, action) = when {
+      !state.metaInstalled -> "Install Meta AI" to onInstallMetaAi
+      !state.bluetoothGranted -> "Allow Bluetooth" to onBluetooth
+      state.connectionError != null -> "Retry connection" to Engine::refreshEnvironment
+      !state.registered -> "Link glasses" to onRegister
+      state.running -> "Stop conversation" to Engine::stop
+      state.hasActiveDevice -> "Live preview" to onPreview
+      else -> "Connect & preview" to onPreview
+    }
+    LensDashboard(state.hasActiveDevice, state.registered, onCamera, onWorkspace, label, action)
+    state.connectionError?.let { Text(it, color = Warning) }
 
     val error = state.error
     if (error != null) {
@@ -319,7 +335,7 @@ private fun GlassesSection(
     if (!state.metaInstalled) {
       OutlinedButton(onClick = onInstallMetaAi) { Text("Open Meta AI in Google Play") }
     }
-    Text(
+    if (!state.registered) Text(
         "Turn on Developer Mode in Meta AI first, with the glasses on and connected: " +
             "Settings → App info, tap App version five times, switch Developer Mode on, " +
             "Enable. On the same screen tap Install next to Device Access Toolkit if it is " +
@@ -330,9 +346,21 @@ private fun GlassesSection(
     StatusLine(state.registered, "App linked to the glasses (${state.registration})")
     if (state.registered) {
       StatusLine(state.hasActiveDevice, "Glasses connected (devices: ${state.deviceCount})")
-      TextButton(onClick = onUnregister) { Text("Unlink") }
+      var confirm by remember { mutableStateOf(false) }
+      if (!state.hasActiveDevice) {
+        Text("Put on your glasses and check Bluetooth. Vanta Lens watches for them while linked.",
+            style = MaterialTheme.typography.bodySmall)
+      }
+      TextButton(onClick = { confirm = true }) { Text("Unlink glasses") }
+      if (confirm) androidx.compose.material3.AlertDialog(
+          onDismissRequest = { confirm = false },
+          title = { Text("Unlink glasses?") },
+          text = { Text("You’ll need to link through Meta AI again. For a temporary disconnect, keep them linked.") },
+          confirmButton = { TextButton(onClick = { confirm = false; onUnregister() }) { Text("Unlink") } },
+          dismissButton = { TextButton(onClick = { confirm = false }) { Text("Keep linked") } },
+      )
     } else {
-      OutlinedButton(onClick = onRegister, enabled = state.permissionsGranted) {
+      OutlinedButton(onClick = onRegister, enabled = state.bluetoothGranted && state.metaInstalled && state.connectionError == null) {
         Text("Link glasses through Meta AI")
       }
     }

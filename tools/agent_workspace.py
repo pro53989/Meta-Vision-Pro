@@ -1,4 +1,4 @@
-"""USB job bridge and restricted local-agent handoff for Meta Vision Pro."""
+"""Wi-Fi and USB job bridge and restricted local-agent handoff for Meta Vision Pro."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ import shutil
 import subprocess
 import tempfile
 import time
+import threading
+from phone_link import PhoneLink
 from datetime import datetime, timezone
 
 from media_benchmark import PRESETS, digest, probe, render
@@ -188,7 +190,7 @@ def ingest(root: Path, phone: Phone, job_id: str) -> tuple[Path, Path]:
     if source.is_symlink() or source.resolve().parent != job:
         raise ValueError("Original leaves the workspace")
     if not (job / "task.json").exists():
-        status(job, phone, "transferring", "Copying original over USB")
+        status(job, phone, "transferring", "Copying original to PC")
         if not source.exists():
             with tempfile.TemporaryDirectory(dir=job) as stage:
                 partial = Path(stage) / name
@@ -335,9 +337,25 @@ def requests(job: Path, source: Path, phone: Phone) -> None:
             status(job, phone, "error", message[:300])
 
 
+def heartbeat(command):
+    subprocess.run([*command, "shell", "run-as", PACKAGE, "mkdir", "-p", PHONE_ROOT],
+                   check=True, capture_output=True, timeout=8)
+    subprocess.run([*command, "shell", "run-as", PACKAGE, "touch", PHONE_ROOT + "/.online"],
+                   check=True, capture_output=True, timeout=8)
+
+
+def pulse(command, stopped):
+    # Long renders should not make a connected PC appear offline.
+    while not stopped.wait(10):
+        try:
+            heartbeat(command)
+        except (OSError, subprocess.SubprocessError):
+            continue
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("doctor", "watch", "open-tool", "return-media"))
+    parser.add_argument("command", choices=("doctor", "remember", "connect", "watch", "open-tool", "return-media"))
     parser.add_argument("--job", help="Workspace job ID for operator handoff")
     parser.add_argument("--tool", choices=("DaVinci Resolve", "Topaz Video AI"))
     parser.add_argument("--media", type=Path, help="Completed media inside the job directory")
@@ -353,6 +371,22 @@ def main() -> None:
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     phone = Phone(adb, args.serial)
+    link = PhoneLink(adb, root)
+    if args.command == "remember":
+        link.remember(args.serial)
+        print("Saved local phone fingerprint. Use connect or watch to reconnect.")
+        return
+    pinned = not args.serial and link.pin.is_file()
+    if args.command == "connect" or (pinned and args.command == "return-media"):
+        if pinned:
+            phone.command = link.resolve()
+        elif not args.serial:
+            parser.error("Select your authorized phone once with remember")
+        if args.command == "connect":
+            subprocess.run([*phone.command, "shell", "run-as", PACKAGE, "pwd"],
+                           capture_output=True, check=True, timeout=8)
+            print("Vanta Lens connected.")
+            return
     if args.command in ("open-tool", "return-media"):
         if not args.job or not ID.fullmatch(args.job):
             parser.error("Provide a valid workspace job ID")
@@ -380,12 +414,33 @@ def main() -> None:
             append_history(job, {"phase": "manual_return", "sha256": checksum})
             status(job, phone, "complete", "Result ready to save", result=name, sha256=checksum)
         return
-    print("Watching authorized USB phone for workspace jobs. Press Ctrl-C to stop.", flush=True)
+    if os.name == "nt":
+        import msvcrt
+        # Hold the handle for the entire watch loop, even when the phone is away.
+        lease = (root / ".bridge.lock").open("a+b")
+        try:
+            msvcrt.locking(lease.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            print("Vanta Lens Bridge is already running.")
+            return
+    print("Vanta Lens | Waiting for phone via Wi-Fi or USB. Ctrl-C to stop.", flush=True)
+    connected = None
+    stopped = threading.Event()
     next_discovery = 0.0
     recovered: set[str] = set()
     while True:
         try:
-            if time.monotonic() >= next_discovery and "agent_jobs" in phone.names("files"):
+            if pinned:
+                phone.command = link.resolve()
+            if connected != phone.command:
+                stopped.set()
+                heartbeat(phone.command)
+                stopped = threading.Event()
+                threading.Thread(target=pulse, args=(phone.command.copy(), stopped), daemon=True).start()
+                connected = phone.command.copy()
+                next_discovery = 0
+                print("Phone connected. Watching workspace.", flush=True)
+            if time.monotonic() >= next_discovery:
                 local_json(root / "capabilities.json", detect())
                 phone.send(f"{PHONE_ROOT}/capabilities.json", root / "capabilities.json")
                 next_discovery = time.monotonic() + 60
@@ -406,8 +461,11 @@ def main() -> None:
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                     print(f"Job {job_id}: {type(error).__name__}", flush=True)
         except (OSError, subprocess.SubprocessError):
-            pass
-        time.sleep(2)
+            if connected:
+                print("Waiting for phone. Reconnecting automatically.", flush=True)
+            stopped.set()
+            connected = None
+        time.sleep(2 if connected else 5)
 
 
 if __name__ == "__main__":

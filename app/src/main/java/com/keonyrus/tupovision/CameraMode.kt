@@ -447,6 +447,9 @@ internal fun CameraScreen(
     ring: RingControls,
     registered: Boolean,
     bluetoothGranted: Boolean,
+    connectionError: String?,
+    linkedDevice: Boolean,
+    startPreview: Boolean,
     onPermissions: () -> Unit,
     onRegister: () -> Unit,
     onBack: () -> Unit,
@@ -476,7 +479,13 @@ internal fun CameraScreen(
   val importMedia = rememberLauncherForActivityResult(OpenDocument()) { uri ->
     if (uri != null) CameraMode.importNative(context, uri)
   }
-  LaunchedEffect(focus) { focus.requestFocus() }
+  LaunchedEffect(focus) {
+    focus.requestFocus()
+    // Only the deliberate Home preview shortcut starts a camera. Never on reconnect or resume.
+    if (startPreview && registered && bluetoothGranted && connectionError == null) {
+      CameraMode.start(quality, fps, request)
+    }
+  }
   BackHandler(onBack = onBack)
   DisposableEffect(Unit) { onDispose { CameraMode.stop(); CameraMode.setSurface(null) } }
   Scaffold(
@@ -563,6 +572,9 @@ internal fun CameraScreen(
         Text(CameraMode.metrics, color = Accent, style = MaterialTheme.typography.labelMedium,
             fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
       Text(if (!CameraMode.active && CameraMode.status == "Ready") "Tap Preview to connect your glasses" else CameraMode.status, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+      if (registered && !linkedDevice && !CameraMode.streaming) {
+        Text("Linked · Waiting for glasses. Check Bluetooth and put them on.", style = MaterialTheme.typography.bodySmall)
+      }
       if (CameraMode.needsConsent) {
         TextButton(onClick = { CameraMode.requestConsent(context, quality, fps, request) }) {
           Text("Open Meta AI camera consent")
@@ -570,6 +582,7 @@ internal fun CameraScreen(
       }
       when {
         !bluetoothGranted -> Button(onClick = onPermissions) { Text("Allow Bluetooth access") }
+        connectionError != null -> Button(onClick = Engine::refreshEnvironment) { Text("Retry connection") }
         !registered -> Button(onClick = onRegister) { Text("Link glasses through Meta AI") }
         else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           OutlinedButton(modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp), onClick = {

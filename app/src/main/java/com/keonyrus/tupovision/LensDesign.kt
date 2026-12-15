@@ -32,7 +32,7 @@ internal val LensColors = darkColorScheme(
 )
 
 @Composable
-internal fun LensDashboard(connected: Boolean, linked: Boolean, camera: () -> Unit, workspace: () -> Unit) {
+internal fun LensDashboard(connected: Boolean, linked: Boolean, camera: () -> Unit, workspace: () -> Unit, actionLabel: String, action: () -> Unit) {
   Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
     Image(painterResource(R.drawable.vanta_mark), null, Modifier.size(52.dp))
     Text("VANTA", fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
@@ -62,6 +62,14 @@ internal fun LensDashboard(connected: Boolean, linked: Boolean, camera: () -> Un
         Text("Camera", fontWeight = FontWeight.Black, fontSize = 32.sp, lineHeight = 36.sp)
         Text("Photo  ·  Video  ·  Originals", style = MaterialTheme.typography.bodySmall)
       }
+    }
+  }
+  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Button(onClick = action, modifier = Modifier.weight(1.35f), contentPadding = PaddingValues(8.dp)) {
+      Text(actionLabel)
+    }
+    OutlinedButton(onClick = camera, modifier = Modifier.weight(1f), contentPadding = PaddingValues(8.dp)) {
+      Text("Camera setup")
     }
   }
   Surface(onClick = workspace, color = Slate, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
