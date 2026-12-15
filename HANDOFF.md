@@ -131,8 +131,13 @@ Camera code checkpoint 2ffb791 on ai/codex/camera only. DAT remains 1.0.1. Chang
 ## 2026-12-15 — Vanta Lens
 
 - Android display name is Vanta Lens on ai/codex/camera at 1036604. The project and repository remain Meta Vision Pro. Kept the application ID, signing identity, callback scheme, upstream attribution and MIT license. New adaptive launcher and notification icons, graphite/lime dashboard, connection status and standby viewfinder. Updated the Android manifest, resources, LensDesign, MainActivity, CameraMode, KeepAliveService and ChatGptAuth.
-- Full offline rebuild, six tests, lint (36 warnings, no errors), package label and signer checks passed. ADB initially showed an authorized phone, then USB writes failed during streamed install and the first chunked retry. Installation and screen checks are unconfirmed. Reconnect, install with data preserved and verify the launcher, dashboard and camera standby before hardware tests. No changes to firmware or consent.
+- Full offline rebuild, six tests, lint (36 warnings, no errors), package label and signer checks passed. ADB initially showed an authorized phone, then USB writes failed during streamed install and the first chunked retry. The subsequent wireless installation is documented below. No changes to firmware or consent.
+
+## 2026-12-15 — Wireless installation verified
+
+- Used the already authorized Android wireless debugging connection to install the signed 1036604 build in place with adb install -r on the ROG Phone 9. The installed base APK SHA-256 matched the signed artifact. Android reported a successful cold launch and the launcher recognized Vanta Lens. Removed the empty staging directory from the failed USB attempt. No uninstall or data clearing.
+- The lock screen prevented visual inspection. Verify home and camera standby when unlocked. Future sessions can discover the paired TLS service with adb mdns services, confirm the target model and use an explicit device selector. Keep network addresses and device IDs local.
 
 ## Next Prompt Queue
 
-> On an authorized phone install the signed camera update with adb install -r. Verify 15 s continuous clips for one minute, manual Split, cancellation, background stop, storage limits, playback and remote Test mode. Inspect all MP4 files with FFprobe and compare memory with and without preview decoding. Resume matched native/DAT low-light tests and authenticated wireless transfer.
+> Verify the installed Vanta Lens dashboard and camera standby on the unlocked phone. Test 15 s continuous clips for one minute, manual Split, cancellation, background stop, storage limits, playback and remote Test mode. Inspect all MP4 files with FFprobe and compare memory with and without preview decoding. Resume matched native/DAT low-light tests and authenticated wireless transfer.
