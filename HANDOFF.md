@@ -224,6 +224,13 @@ On ai/codex/camera, updated Android capture and media screens, muxer, microphone
 - Installed the signed mode build on the paired phone and observed Mic-only Camera Off with Bluetooth mic and the foreground service. A live test started a 720 × 1280, approximately 30 fps stream and saved a 10.717-second, 321-frame MP4 that decoded cleanly. No continuous camera stream was observed after the test stopped. LED timing requires physical observation. The final signed build also corrects the mic readiness status text. It passed the 23 Android JVM tests and lint. The installed standby session remained active during verification of the status-only rebuild.
 - Changed CameraMode.kt, CameraOptions.kt, HandsFreePanel.kt and RecordingService.kt. No SDK, firmware or privacy indicator changes.
 
+## 2026-12-15 — Automatic whistle standby, camera checkpoint c4d1625
+
+- Camera → Hands-free → Mic-only standby offers Listen automatically when Vanta opens. The saved opt-in starts standby on the first visible app launch after Android mic and notification permissions are granted and the glasses are registered. It keeps the foreground notification and mic active in the background. The selected mode runs until End session or task removal, with the existing thermal and service checks. Cold launch can resume it after a prior process exit. Ending standby leaves it off for the current activity. The camera stays idle until a whistle or Record.
+- Automatic standby has a separate input choice, with the phone mic as the default. The Bluetooth-required route can wait for the glasses. Temporary audio routing failures return to standby and retry after five seconds. The detector stays local. Assistant and camera standby remain mutually exclusive.
+- Verified the signed APK hash and cold launch on the paired phone. Enabled the opt-in on the phone for testing and left it enabled. Android reported an active, unsilenced phone mic and foreground service on Android Home. The notification showed Camera off and there were no new DAT stream starts during the idle check. End-to-end background whistle capture and task removal still need physical testing. All 23 JVM tests passed and lint reported zero errors and 51 warnings, including the wake lock duration warning for the until-stopped mode.
+- Files changed: CameraMode.kt, CameraOptions.kt, Engine.kt, HandsFreePanel.kt, LensDesign.kt, MainActivity.kt and RecordingService.kt.
+
 ## Next Prompt Queue
 
 > With the owner present, test the right-temple pause/resume, a full case cycle in an armed session and the ring's Open preview action. Verify native-button coexistence through Meta import, then benchmark longer HLG footage on the PC. Keep firmware, indicators and rollback artifacts intact.
