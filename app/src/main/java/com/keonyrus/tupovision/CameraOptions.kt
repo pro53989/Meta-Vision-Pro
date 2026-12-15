@@ -23,7 +23,7 @@ internal class CameraOptions(context: Context) {
     prefs.edit().putInt(key, value).apply()
   }
   fun enabled(key: String, default: Boolean = false) = value(key, if (default) 1 else 0) == 1
-  private val excluded = setOf("sound", "background", "whistle", "sensitivity", "gap", "personal", "input", "handsMinutes", "handsVibrate", "handsReconnect", "handsMicOnly")
+  private val excluded = setOf("sound", "background", "whistle", "sensitivity", "gap", "personal", "input", "handsMinutes", "handsVibrate", "handsReconnect", "handsMicOnly", "handsAutoStandby", "handsAutoInput")
   fun saveProfile(slot: Int) {
     val snapshot = org.json.JSONObject(values.filterKeys { it !in excluded })
     prefs.edit().putString("profile_$slot", snapshot.toString()).apply()
@@ -44,6 +44,7 @@ internal class CameraOptions(context: Context) {
   private val extendedBuffer = context.getSystemService(ActivityManager::class.java).let {
     it != null && !it.isLowRamDevice && it.memoryClass >= 192
   }
+  val autoMicStandby get() = enabled("handsMicOnly") && enabled("handsAutoStandby")
   val maxPreRecordSeconds get() = if (extendedBuffer) PRE_RECORD_EXTENDED_SECONDS else PRE_RECORD_STANDARD_SECONDS
   val preRecordSeconds get() = value("buffer").coerceIn(0, maxPreRecordSeconds)
   val quality get() = VideoQuality.entries.getOrNull(value("quality", VideoQuality.HIGH.ordinal)) ?: VideoQuality.HIGH

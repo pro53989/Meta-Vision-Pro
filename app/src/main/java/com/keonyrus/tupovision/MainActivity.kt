@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -53,12 +54,17 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.meta.wearable.dat.core.Wearables
 import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -67,6 +73,9 @@ internal val Accent: Color @Composable get() = MaterialTheme.colorScheme.primary
 private val Warning = Color(0xFFFFB454)
 
 class MainActivity : ComponentActivity() {
+  private companion object {
+    var micStandbyAttemptedInProcess = false
+  }
 
   private val androidPermissions =
       registerForActivityResult(RequestMultiplePermissions()) { Engine.refreshEnvironment() }
@@ -139,6 +148,7 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    if (savedInstanceState == null || !micStandbyAttemptedInProcess) startSavedMicStandby()
     setContent {
       val state by Engine.state.collectAsStateWithLifecycle()
       val preferences = remember { LensPreferences(applicationContext) }
@@ -187,6 +197,28 @@ class MainActivity : ComponentActivity() {
               onNotificationAccess = ::openNotificationAccess,
           )
         }
+      }
+    }
+  }
+
+  private fun startSavedMicStandby() {
+    if (!CameraOptions(this).autoMicStandby) return
+    var attempted = false
+    lifecycleScope.launch {
+      repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        if (attempted) return@repeatOnLifecycle
+        val state = Engine.state.first { it.registered && it.bluetoothGranted }
+        attempted = true
+        micStandbyAttemptedInProcess = true
+        if (state.connectionError != null || state.running || state.standby ||
+            CameraMode.active || CameraMode.handsFree || CameraMode.needsConsent) return@repeatOnLifecycle
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
+            (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)) {
+          return@repeatOnLifecycle
+        }
+        val options = CameraOptions(this@MainActivity)
+        if (options.autoMicStandby) CameraMode.armHandsFree(options, ::requestWearablesPermission)
       }
     }
   }

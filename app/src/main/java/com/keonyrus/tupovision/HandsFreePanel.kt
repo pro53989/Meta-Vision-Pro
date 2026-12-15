@@ -17,10 +17,13 @@ import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
 
 @Composable
-internal fun MicChoice(options: CameraOptions) {
+internal fun MicChoice(options: CameraOptions, automatic: Boolean = false) {
   val choices = listOf("Phone preferred", "Auto · prefer glasses", "Bluetooth required")
-  Choice("Input", "Auto tries recognized glasses and can fall back to the phone. Check the active route.",
-      choices[options.value("input",1)], choices) { options.set("input", it) }
+  val key = if (automatic) "handsAutoInput" else "input"
+  val default = if (automatic) 0 else 1
+  val label = if (automatic) "Automatic standby input" else "Input"
+  Choice(label, "Auto tries recognized glasses and can fall back to the phone. Check the active route.",
+      choices[options.value(key, default)], choices) { options.set(key, it) }
 }
 
 @Composable
@@ -44,7 +47,8 @@ internal fun HandsFreePanel(options: CameraOptions, request: suspend (Permission
     detected = 0
     info = "Whistle once, pause, then twice quickly."
     tester.start(context.applicationContext, true, options.value("sensitivity",850), false,
-        true, options.enabled("personal",true), options.value("gap",420), options.value("input",1),
+        true, options.enabled("personal",true), options.value("gap",420),
+        if (options.autoMicStandby) options.value("handsAutoInput") else options.value("input",1),
         route = { route = it }, meter = { level = it },
         trigger = {
           detected++
@@ -115,6 +119,11 @@ internal fun HandsFreePanel(options: CameraOptions, request: suspend (Permission
                     options.enabled("handsMicOnly")) { options.set("handsMicOnly", if (it) 1 else 0) }
               }
               if (options.enabled("handsMicOnly")) {
+                item {
+                  OptionSwitch("Listen automatically when Vanta opens",
+                      "Keeps the mic listening in the background until you end the session or remove Vanta from Recents.",
+                      options.autoMicStandby) { options.set("handsAutoStandby", if (it) 1 else 0) }
+                }
                 item { Text("Wait for video to start after your first whistle. Whistle again to save the clip and turn the camera off. Videos use silent capture and begin with the first available frame.") }
               } else {
                 item { Text("Arm once for this session. With reconnect enabled, Vanta waits for the glasses to return. While ready, the camera and mic are active even with the screen off. End the session from the notification.") }
@@ -125,7 +134,7 @@ internal fun HandsFreePanel(options: CameraOptions, request: suspend (Permission
                       options.enabled("handsReconnect", true)) { options.set("handsReconnect", if (it) 1 else 0) }
                 }
               }
-              item { MicChoice(options) }
+              item { MicChoice(options, automatic = options.autoMicStandby) }
               item {
                 val levels = listOf(1500,850,400)
                 val labels = listOf("Low","Normal","High")
@@ -134,7 +143,7 @@ internal fun HandsFreePanel(options: CameraOptions, request: suspend (Permission
                   options.set("sensitivity",levels[it])
                 }
               }
-              item {
+              if (!options.autoMicStandby) item {
                 val times = listOf(5,15,30,60,120)
                 Choice("Time limit", "Ends the session and saves any active recording.",
                     "${options.value("handsMinutes",30)} min", times.map { "$it min" }) {

@@ -146,8 +146,15 @@ internal fun LensDashboard(state: UiState, camera: () -> Unit, workspace: () -> 
             modifier=Modifier.background(Color(0x42000B29),CircleShape).padding(horizontal=11.dp,vertical=6.dp))
       }
       if (CameraMode.handsFree) {
-        Text(if (CameraMode.handsReady) CameraMode.bufferLine.ifEmpty { "Whistle controls ready" }
-            else if (CameraMode.pausedForMeta) "Paused for Meta capture" else "Armed · waiting for glasses", color = Color.White, style = MaterialTheme.typography.bodySmall)
+        val handsStatus = when {
+          CameraMode.recording -> "Recording video"
+          CameraMode.pausedForMeta -> "Paused for Meta capture"
+          CameraMode.micStandbyReady -> "Listening for a whistle · camera off"
+          CameraMode.handsMicOnly -> if (CameraMode.active) "Starting video" else CameraMode.status
+          CameraMode.handsReady -> CameraMode.bufferLine.ifEmpty { "Whistle controls ready" }
+          else -> "Armed · waiting for glasses"
+        }
+        Text(handsStatus, color = Color.White, style = MaterialTheme.typography.bodySmall)
       }
       if (prefs.flag("art",true)) GlassesArt(Modifier.fillMaxWidth().height(if (prefs.flag("dense")) 90.dp else 118.dp))
       Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {

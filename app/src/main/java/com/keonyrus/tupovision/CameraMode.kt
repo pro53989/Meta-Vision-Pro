@@ -69,12 +69,15 @@ internal object CameraMode {
     private set
   var handsMicOnly by mutableStateOf(false)
     private set
+  var handsUntilStopped = false
+    private set
   val micStandbyReady get() = handsFree && handsMicOnly && !pausedForMeta && !active &&
       micActive && inputRoute.isNotBlank() && RecordingService.active
   var inputRoute by mutableStateOf("")
     private set
   private var timeout: Job? = null
   private var lastConnectAttempt = 0L
+  private var micRetryAfter = 0L
   var pausedForMeta by mutableStateOf(false)
     private set
   var streamPaused by mutableStateOf(false)
@@ -91,7 +94,7 @@ internal object CameraMode {
   var hidden = false
 
   fun armHandsFree(options: CameraOptions, request: suspend (Permission) -> PermissionStatus, consent: Boolean = false) {
-    if (active || hidden) return
+    if (active || handsFree || hidden) return
     if (Engine.state.value.running) {
       status = "Stop the assistant conversation before arming"
       return
@@ -103,11 +106,13 @@ internal object CameraMode {
     previewOptions = options
     handsFree = true
     handsMicOnly = options.enabled("handsMicOnly")
+    handsUntilStopped = options.autoMicStandby
     pausedForMeta = false
     controlsReady = false
     armedAt = SystemClock.elapsedRealtime()
     lastVideoAt = 0L
     lastConnectAttempt = 0L
+    micRetryAfter = 0L
     everReady = false
     reconnectAttempts = 0
     status = if (handsMicOnly) "Opening standby microphone" else "Waiting for linked glasses"
@@ -119,7 +124,7 @@ internal object CameraMode {
         val now = SystemClock.elapsedRealtime()
         val manager = app.getSystemService(android.app.NotificationManager::class.java)
         val reason = when {
-          now - armedAt >= minutes * 60_000L -> "Hands-free timer ended"
+          !handsUntilStopped && now - armedAt >= minutes * 60_000L -> "Hands-free timer ended"
           !manager.areNotificationsEnabled() || manager.getNotificationChannel("video")?.importance == 0 -> "Notifications disabled"
           now - armedAt > 5_000 && !RecordingService.active -> "Hands-free service stopped"
           app.getSystemService(android.os.PowerManager::class.java).currentThermalStatus >=
@@ -132,8 +137,14 @@ internal object CameraMode {
         if (active && !awaitingConsent && (!linked || cameraTimedOut)) {
           interrupted(if (linked) "Glasses stream stalled" else "Glasses disconnected")
         }
-        if (handsFree && handsMicOnly && !pausedForMeta && RecordingService.active && !micActive) {
-          startStandbyMic(options)
+        if (handsFree && handsMicOnly && !pausedForMeta && RecordingService.active &&
+            !micActive && now >= micRetryAfter) {
+          val input = if (handsUntilStopped) options.value("handsAutoInput") else options.value("input", 1)
+          if (handsUntilStopped && input == 2 && !linked) {
+            status = "Waiting for glasses Bluetooth mic"
+            micRetryAfter = now + 5_000
+            RecordingService.refresh()
+          } else startStandbyMic(options, input)
         }
         if (handsFree && !handsMicOnly && !pausedForMeta && !active && linked &&
             RecordingService.active && now - lastConnectAttempt >= 3_000) {
@@ -176,17 +187,17 @@ internal object CameraMode {
     else stop(message)
   }
 
-  private fun startStandbyMic(options: CameraOptions) {
+  private fun startStandbyMic(options: CameraOptions, input: Int) {
     micActive = true
     micLabel = "Opening standby microphone"
     mic.start(app, listen = true, threshold = options.value("sensitivity", 850), audio = false,
         paired = true, tuned = options.enabled("personal", true), gapMs = options.value("gap", 420),
-        source = options.value("input", 1),
+        source = input,
         route = {
           inputRoute = it
           if (!active) {
             micLabel = "Mic-only · camera idle"
-            if (status == "Opening standby microphone") status = "Waiting for a whistle"
+            status = "Waiting for a whistle"
             RecordingService.refresh()
           }
         },
@@ -195,7 +206,13 @@ internal object CameraMode {
           if (it == WhistleCommand.SINGLE) handsAction("video")
         },
         packet = { _, _ -> },
-        error = { stop("Standby microphone unavailable") })
+        error = {
+          if (handsUntilStopped) {
+            closeCamera("Microphone unavailable · retrying")
+            micRetryAfter = SystemClock.elapsedRealtime() + 5_000
+            RecordingService.refresh()
+          } else stop("Standby microphone unavailable")
+        })
   }
 
   private fun feedback(pulses: Int) {
@@ -698,6 +715,7 @@ internal object CameraMode {
     val service = background || handsFree
     handsFree = false
     handsMicOnly = false
+    handsUntilStopped = false
     pausedForMeta = false
     if (service) RecordingService.end(app)
     background = false

@@ -34,6 +34,7 @@ class RecordingService : Service() {
       CameraMode.streamPaused -> "Tap the right temple again to resume this session"
       CameraMode.handsMicOnly && recording -> "Whistle once to save and turn off the camera"
       CameraMode.micStandbyReady -> "Camera off · whistle once to start video"
+      CameraMode.handsMicOnly -> CameraMode.status
       CameraMode.handsReady -> CameraMode.bufferLine.ifEmpty { "1 whistle video · 2 photo" }
       hands -> "Armed · watching the glasses connection"
       CameraMode.micActive -> "Microphone active · Tap to return"
@@ -78,7 +79,9 @@ class RecordingService : Service() {
       current = this
       if (CameraMode.handsFree && lock == null) {
         lock = getSystemService(PowerManager::class.java).newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK, "VantaLens:Whistle").also { it.acquire(121 * 60000L) }
+            PowerManager.PARTIAL_WAKE_LOCK, "VantaLens:Whistle").also {
+          if (CameraMode.handsUntilStopped) it.acquire() else it.acquire(121 * 60_000L)
+        }
       }
     } catch (_: Exception) {
       current = null

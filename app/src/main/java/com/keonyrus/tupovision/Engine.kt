@@ -419,6 +419,10 @@ object Engine {
       log("Standby off")
       return
     }
+    if (CameraMode.handsFree) {
+      fail("End camera Hands-free before starting assistant standby")
+      return
+    }
     if (!wearablesReady || !_state.value.permissionsGranted) {
       fail("Grant the Bluetooth and microphone permissions first")
       return
