@@ -101,7 +101,12 @@ internal fun HandsFreePanel(options: CameraOptions, request: suspend (Permission
                 Text("Test only. No camera, recording or uploads.")
               }
             } else {
-              item { Text("Arming keeps the glasses camera and microphone active with a notification, even when locked. Wait for Ready before locking. Similar sounds can trigger capture.") }
+              item { Text("Arm once for this session. Vanta Lens follows the linked glasses connection, including when the screen is off. While ready, the camera and mic are active and the notification can end the session.") }
+              if (!options.enabled("sound")) item { PreRecordChoice(options) }
+              item {
+                OptionSwitch("Reconnect while armed", "Wait for the linked glasses to return after a disconnect.",
+                    options.enabled("handsReconnect", true)) { options.set("handsReconnect", if (it) 1 else 0) }
+              }
               item { MicChoice(options) }
               item {
                 val levels = listOf(1500,850,400)

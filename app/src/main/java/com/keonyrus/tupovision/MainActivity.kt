@@ -110,7 +110,7 @@ class MainActivity : ComponentActivity() {
   }
 
   internal fun fullPhotoFromRing() {
-    if (!Engine.state.value.registered || CameraMode.active) return
+    if (!Engine.state.value.registered || CameraMode.active || CameraMode.handsFree) return
     CameraMode.start(com.meta.wearable.dat.camera.types.VideoQuality.HIGH, 15,
         ::requestWearablesPermission, fullPhotoContext = application)
   }

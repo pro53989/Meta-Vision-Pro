@@ -43,4 +43,18 @@ class StudioTest {
     buffer.add(BufferedFrame(ByteArray(1),3100000,false,2,1),1)
     assertTrue(buffer.frames.isEmpty())
   }
+
+  @Test fun fiveMinuteBufferRetainsKeyframeAndReportsActualDuration() {
+    val buffer = RollingFrames()
+    // 30 samples per second, a keyframe every second, approximately 0.5 Mbps.
+    repeat(30 * 330) { i ->
+      buffer.add(BufferedFrame(ByteArray(2084), i * 1_000_000L / 30, i % 30 == 0, 720, 1280), 300)
+    }
+    assertTrue(buffer.frames.first().key)
+    assertTrue(buffer.durationUs in 299_000_000..300_000_000)
+    assertTrue(buffer.size in 18_000_000..PRE_RECORD_MAX_BYTES)
+    buffer.clear()
+    assertEquals(0L,buffer.durationUs)
+    assertEquals(0,buffer.size)
+  }
 }

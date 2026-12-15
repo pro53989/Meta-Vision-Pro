@@ -21,10 +21,12 @@ class RecordingService : Service() {
     val title = when {
       recording -> "Recording video"
       CameraMode.handsReady -> "Hands-free ready"
+      hands -> "Waiting for glasses"
       else -> "Connecting glasses"
     }
     val detail = when {
-      hands -> "Camera + mic active · 1 whistle video · 2 photo"
+      CameraMode.handsReady -> CameraMode.bufferLine.ifEmpty { "1 whistle video · 2 photo" }
+      hands -> "Armed · watching the glasses connection"
       CameraMode.micActive -> "Microphone active · Tap to return"
       else -> "Video only · Tap to return"
     }
@@ -55,7 +57,7 @@ class RecordingService : Service() {
       manager.createNotificationChannel(NotificationChannel("video", "Glasses capture", NotificationManager.IMPORTANCE_LOW))
       check(manager.areNotificationsEnabled() && manager.getNotificationChannel("video").importance > 0)
       startForeground(1035, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
-          (if (CameraMode.micActive) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0))
+          (if (CameraMode.micActive || CameraMode.handsFree) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0))
       current = this
       if (CameraMode.handsFree && lock == null) {
         lock = getSystemService(PowerManager::class.java).newWakeLock(

@@ -22,7 +22,7 @@ internal class CameraOptions(context: Context) {
     prefs.edit().putInt(key, value).apply()
   }
   fun enabled(key: String, default: Boolean = false) = value(key, if (default) 1 else 0) == 1
-  private val excluded = setOf("sound", "background", "whistle", "sensitivity", "gap", "personal", "input", "handsMinutes", "handsVibrate")
+  private val excluded = setOf("sound", "background", "whistle", "sensitivity", "gap", "personal", "input", "handsMinutes", "handsVibrate", "handsReconnect")
   fun saveProfile(slot: Int) {
     val snapshot = org.json.JSONObject(values.filterKeys { it !in excluded })
     prefs.edit().putString("profile_$slot", snapshot.toString()).apply()
@@ -40,8 +40,13 @@ internal class CameraOptions(context: Context) {
     edit.apply()
     return true
   }
+  val preRecordSeconds get() = value("buffer").coerceIn(0,300)
   val quality get() = VideoQuality.entries.getOrNull(value("quality", VideoQuality.HIGH.ordinal)) ?: VideoQuality.HIGH
-  val fps get() = value("fps", 15)
+  val fps get() = value("fps", 30)
+  fun maxVideoQuality() {
+    set("quality", VideoQuality.HIGH.ordinal)
+    set("fps", 30)
+  }
   val policy get() = CapturePolicy(value("clip"), enabled("repeat"), value("reserve", 512), value("limit"))
 
 }
@@ -122,10 +127,20 @@ internal fun CameraSettings(options: CameraOptions, ring: RingControls, grade: P
       }
       if (note.isNotEmpty()) Text(note)
       if (section == 0) {
-        if (!CameraMode.active) {
-          Choice("Video quality", "DAT requests only. Actual dimensions appear after connection.", quality.name,
+        Text("Vanta Lens saves the HEVC it receives from the glasses. For native HDR and audio, use the glasses capture button and import the original.",
+            style = MaterialTheme.typography.bodySmall)
+        if (!CameraMode.active && !CameraMode.handsFree) {
+          TextButton(onClick = {
+            context.packageManager.getLaunchIntentForPackage("com.facebook.stella")?.let { context.startActivity(it) }
+          }) { Text("Open Meta AI") }
+        }
+        if (!CameraMode.active && !CameraMode.handsFree) {
+          Choice("Video quality", "Requests the DAT camera stream. Actual resolution and bitrate appear after connection.", quality.name,
               VideoQuality.entries.map { it.name }) { set("quality", it) }
-          pick("fps", "Frame rate", "Lower rates can reduce bandwidth.", listOf(7, 15, 30), 15) { "$it fps" }
+          pick("fps", "Frame rate", "Lower rates can reduce bandwidth.", listOf(7, 15, 30), 30) { "$it fps" }
+          if (quality != VideoQuality.HIGH || fps != 30) {
+            TextButton(onClick = ::maxVideoQuality) { Text("Use max DAT quality · High / 30 fps") }
+          }
         } else Text("Close preview to change quality and frame rate.")
         if (!CameraMode.recording) {
           pick("clip", "Clip length", "One file runs until Stop or a safety limit.", listOf(0, 15, 30, 60, 180, 300, 600, 1800)) {
@@ -139,8 +154,8 @@ internal fun CameraSettings(options: CameraOptions, ring: RingControls, grade: P
           pick("reserve", "Free space reserve", "Stop recording before storage fills. No automatic deletion.",
               listOf(128, 256, 512, 1024, 2048, 4096), 512) { "$it MiB" }
         } else Text("Stop recording to change clip limits.")
-        if (!CameraMode.active && !enabled("sound"))
-          pick("buffer", "Pre-record", "Keep recent silent video in RAM during preview, up to 8 MiB. Starts on a keyframe.", listOf(0,5,10,15,30)) { if (it == 0) "Off" else "$it sec" }
+        if (enabled("sound")) Text("Turn off Record microphone to use pre-record.")
+        else if (!CameraMode.active && !CameraMode.handsFree) PreRecordChoice(this@with)
         if (!CameraMode.recording) OptionSwitch("Continue with screen off",
             "Only after REC. A visible notification lets you stop. Disconnecting ends recording.", enabled("background")) {
           if (android.os.Build.VERSION.SDK_INT >= 33) gated("background", if (it) 1 else 0, android.Manifest.permission.POST_NOTIFICATIONS)
@@ -210,4 +225,17 @@ internal fun CameraSettings(options: CameraOptions, ring: RingControls, grade: P
     }
     else -> Unit
   }
+}
+
+
+@Composable
+internal fun PreRecordChoice(options: CameraOptions) {
+  val choices = listOf(0, 5, 10, 15, 30, 60, 120, 180, 300)
+  fun label(seconds: Int) = when {
+    seconds == 0 -> "Off"
+    seconds < 60 -> "$seconds sec"
+    else -> "${seconds / 60} min"
+  }
+  Choice("Pre-record", "REC includes recent silent DAT footage from the active camera. Up to 32 MiB in memory, starting at a keyframe.",
+      label(options.preRecordSeconds), choices.map(::label)) { options.set("buffer", choices[it]) }
 }

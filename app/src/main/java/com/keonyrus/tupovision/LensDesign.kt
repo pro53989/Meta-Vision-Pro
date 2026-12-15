@@ -145,12 +145,18 @@ internal fun LensDashboard(state: UiState, camera: () -> Unit, workspace: () -> 
             color=Color.White, style=MaterialTheme.typography.labelMedium,
             modifier=Modifier.background(Color(0x42000B29),CircleShape).padding(horizontal=11.dp,vertical=6.dp))
       }
+      if (CameraMode.handsFree) {
+        Text(if (CameraMode.handsReady) CameraMode.bufferLine.ifEmpty { "Whistle controls ready" }
+            else "Armed · waiting for glasses", color = Color.White, style = MaterialTheme.typography.bodySmall)
+      }
       if (prefs.flag("art",true)) GlassesArt(Modifier.fillMaxWidth().height(if (prefs.flag("dense")) 90.dp else 118.dp))
       Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         Button(onClick=action,modifier=Modifier.weight(1f),contentPadding=PaddingValues(8.dp),
             colors=ButtonDefaults.buttonColors(containerColor=Color.White,contentColor=Color(0xFF133472))) { Text(actionLabel) }
         if (state.registered && !state.running) Button(onClick=hands,modifier=Modifier.weight(1f),
-            colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF102756),contentColor=Color.White)) { Text("Hands-free") }
+            colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF102756),contentColor=Color.White)) {
+          Text(if (CameraMode.handsFree) "Hands-free armed" else "Hands-free")
+        }
       }
     }
   }

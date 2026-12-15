@@ -70,6 +70,32 @@ class StudioProbe : Instrumentation() {
       check(replay.finish() == second)
       report.putString("preroll", first.mediaDetails())
       report.putString("split", second.mediaDetails())
+      val rewind = HevcOutput().apply { preRoll = 30 }
+      val rewindClip = File(folder, "rewind.mp4")
+      check(!rewindClip.exists())
+      val frames = DataInputStream(File(folder, "synthetic.bin").inputStream().buffered()).use { input ->
+        buildList {
+          repeat(input.readInt()) {
+            val audio = input.readBoolean()
+            val pts = input.readLong()
+            val data = ByteArray(input.readInt())
+            input.readFully(data)
+            if (!audio) add(pts to data)
+          }
+        }
+      }
+      for (repeatIndex in 0..11) {
+        if (repeatIndex == 11) {
+          check(rewind.bufferedMs in 29_000..30_000)
+          report.putLong("bufferMs", rewind.bufferedMs)
+          rewind.arm(rewindClip) { _, _ -> null }
+        }
+        for ((pts, data) in frames) {
+          rewind.frame(data, data.size, 320, 240, pts + repeatIndex * 3_000_000L, false, null)
+        }
+      }
+      check(rewind.finish() == rewindClip)
+      report.putString("rewind", rewindClip.mediaDetails())
       if (wifi) {
         runBlocking { DirectWifi.send(targetContext, target, "original") {} }
         report.putString("wifi", "OK")

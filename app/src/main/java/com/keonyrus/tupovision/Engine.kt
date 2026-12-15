@@ -472,7 +472,7 @@ object Engine {
    * and passes null; camera access must already have been granted then.
    */
   fun start(requestPermission: (suspend (Permission) -> PermissionStatus)?) {
-    if (_state.value.running || CameraMode.active) return
+    if (_state.value.running || CameraMode.active || CameraMode.handsFree) return
     if (_state.value.liveMode && !_state.value.geminiKeySet) {
       fail("Save a Gemini API key first")
       return

@@ -72,6 +72,7 @@ internal fun StoragePage(back: () -> Unit) {
   var revision by remember { mutableIntStateOf(0) }
   var entries by remember { mutableStateOf<List<StoredItem>?>(null) }
   var free by remember { mutableLongStateOf(0L) }
+  var capacity by remember { mutableLongStateOf(0L) }
   var pending by remember { mutableStateOf<Pair<StoredItem,String>?>(null) }
   var busy by remember { mutableStateOf(false) }
   var message by remember { mutableStateOf("") }
@@ -81,9 +82,13 @@ internal fun StoragePage(back: () -> Unit) {
   val total = sizes.sum()
   val list = remember(counts,category) { counts.getOrNull(groups.indexOf(category)).orEmpty().sortedByDescending { it.size } }
   LaunchedEffect(revision,CameraMode.libraryRevision) {
-    val data = withContext(Dispatchers.IO) { storage.scan() to context.filesDir.usableSpace }
-    entries = data.first
-    free = data.second
+    val (files, available, volume) = withContext(Dispatchers.IO) {
+      val volumeStats = android.os.StatFs(context.filesDir.absolutePath)
+      Triple(storage.scan(), volumeStats.availableBytes, volumeStats.totalBytes)
+    }
+    entries = files
+    free = available
+    capacity = volume
   }
   fun up() {
     if (category.isEmpty()) back() else { category=""; message="" }
@@ -104,8 +109,15 @@ internal fun StoragePage(back: () -> Unit) {
       item {
         Card {
           Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Text("${fmt(total)} in Vanta Lens",style=MaterialTheme.typography.titleLarge)
-            Text("${fmt(free)} available on phone",style=MaterialTheme.typography.bodyMedium)
+            if (capacity > 0) {
+              Text("${fmt(free)} available", style = MaterialTheme.typography.titleLarge)
+              Text("of ${fmt(capacity)} total on this phone volume", style = MaterialTheme.typography.bodyMedium)
+              LinearProgressIndicator(
+                  progress = { (free.toDouble() / capacity).toFloat().coerceIn(0f,1f) },
+                  modifier = Modifier.fillMaxWidth())
+            }
+            HorizontalDivider()
+            Text("${fmt(total)} in Vanta Lens",style=MaterialTheme.typography.titleMedium)
             Canvas(Modifier.fillMaxWidth().height(10.dp)) {
               var x = 0f
               for ((i,amount) in sizes.withIndex()) {

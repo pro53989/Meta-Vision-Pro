@@ -90,9 +90,13 @@ internal class Whistle(
 
 internal data class BufferedFrame(val bytes: ByteArray, val pts: Long, val key: Boolean, val width: Int, val height: Int)
 
-internal class RollingFrames(private val cap: Int = 8 * 1024 * 1024) {
+internal const val PRE_RECORD_MAX_BYTES = 32 * 1024 * 1024
+
+internal class RollingFrames(private val cap: Int = PRE_RECORD_MAX_BYTES) {
   val frames = ArrayDeque<BufferedFrame>()
-  private var size = 0
+  var size = 0
+    private set
+  val durationUs get() = if (frames.size > 1) frames.last().pts - frames.first().pts else 0L
   fun clear() { frames.clear(); size = 0 }
   fun add(packet: BufferedFrame, seconds: Int) {
     if (frames.lastOrNull()?.let { it.width != packet.width || it.height != packet.height || it.pts > packet.pts } == true) clear()

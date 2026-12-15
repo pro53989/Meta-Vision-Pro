@@ -21,6 +21,8 @@ internal class HevcOutput {
   var syncMs = 0
   var preRoll = 0
   private val recent = RollingFrames()
+  val bufferedMs get() = recent.durationUs / 1000
+  val bufferedBytes get() = recent.size
   val positionMs get() = lastUs.coerceAtLeast(0) / 1000
 
   fun sound(bytes: ByteArray, timeUs: Long) {

@@ -70,6 +70,11 @@ internal object CameraMode {
   var inputRoute by mutableStateOf("")
     private set
   private var timeout: Job? = null
+  private var lastConnectAttempt = 0L
+  private var everReady = false
+  private var reconnectAttempts = 0
+  var bufferLine by mutableStateOf("")
+    private set
   private var lastVideoAt = 0L
   private var armedAt = 0L
   private var controlsReady by mutableStateOf(false)
@@ -92,26 +97,64 @@ internal object CameraMode {
     controlsReady = false
     armedAt = SystemClock.elapsedRealtime()
     lastVideoAt = 0L
+    lastConnectAttempt = 0L
+    everReady = false
+    reconnectAttempts = 0
+    status = "Waiting for linked glasses"
+    RecordingService.begin(app)
+    if (!handsFree) return
     val minutes = options.value("handsMinutes", 30)
     timeout = scope.launch {
       while (isActive && handsFree) {
-        delay(2000)
         val now = SystemClock.elapsedRealtime()
         val manager = app.getSystemService(android.app.NotificationManager::class.java)
         val reason = when {
-          minutes > 0 && now - armedAt >= minutes * 60_000L -> "Hands-free timer ended"
+          now - armedAt >= minutes * 60_000L -> "Hands-free timer ended"
           !manager.areNotificationsEnabled() || manager.getNotificationChannel("video")?.importance == 0 -> "Notifications disabled"
-          !awaitingConsent && !controlsReady && now - maxOf(armedAt,lastVideoAt) > 25_000 -> "Hands-free startup timed out"
-          controlsReady && !RecordingService.active -> "Hands-free service stopped"
-          controlsReady && now - lastVideoAt > 20_000 -> "Glasses stream lost"
+          now - armedAt > 5_000 && !RecordingService.active -> "Hands-free service stopped"
           app.getSystemService(android.os.PowerManager::class.java).currentThermalStatus >=
               android.os.PowerManager.THERMAL_STATUS_SEVERE -> "Hands-free stopped · phone hot"
           else -> null
         }
         if (reason != null) { stop(reason); break }
+        val linked = Engine.state.value.hasActiveDevice
+        val cameraTimedOut = lastVideoAt > 0 && now - lastVideoAt > 20_000
+        if (active && !awaitingConsent && (!linked || cameraTimedOut)) {
+          interrupted(if (linked) "Glasses stream stalled" else "Glasses disconnected")
+        }
+        if (handsFree && !active && linked && RecordingService.active && now - lastConnectAttempt >= 3_000) {
+          lastConnectAttempt = now
+          if (everReady) reconnectAttempts++
+          lastVideoAt = 0L
+          start(options.quality, options.fps, if (consent && !hidden && now - armedAt < 10_000)
+            request else { _ -> PermissionStatus.Denied }, promptForConsent = consent && !hidden && now - armedAt < 10_000)
+        }
+        delay(750)
       }
     }
-    start(options.quality, options.fps, request, promptForConsent = consent)
+  }
+
+  private fun interrupted(message: String) {
+    if (!handsFree || previewOptions?.enabled("handsReconnect", true) != true || !RecordingService.active) {
+      stop(message)
+      return
+    }
+    // A restarted stream is a new take. Close any current file and discard its pre-record cache.
+    if (reconnectAttempts >= 5) {
+      stop("$message · reconnect attempts exhausted")
+      return
+    }
+    lastConnectAttempt = SystemClock.elapsedRealtime() + if (reconnectAttempts == 0) 0L else 3_000L
+    Log.i("MvpCamera", "Hands-free waiting to reconnect")
+    closeCamera("$message · waiting to reconnect")
+    RecordingService.refresh()
+  }
+
+  private fun streamFailure(message: String) {
+    val permanent = listOf("permission", "access denied", "registration", "unregistered",
+        "incompatible", "upgrade", "update required", "need an update").any { message.contains(it, ignoreCase = true) }
+    if (handsFree && everReady && !permanent) interrupted(message)
+    else stop(message)
   }
 
   private fun feedback(pulses: Int) {
@@ -171,7 +214,7 @@ internal object CameraMode {
     whistleMode = if (handsFree) 4 else options.value("whistle")
     if (!recording) output.audio = options.enabled("sound")
     output.syncMs = options.value("sync")
-    output.preRoll = if (output.audio) 0 else options.value("buffer")
+    output.preRoll = if (output.audio) 0 else options.preRecordSeconds
     micActive = whistleMode != 0 || output.audio
     micLabel = when {
       !micActive -> ""
@@ -204,7 +247,9 @@ internal object CameraMode {
         micActive = false
         output.audio = false
         micLabel = "Mic unavailable · video only"
-        if (handsFree) stop("Mic unavailable · check input or choose Phone")
+        if (handsFree) {
+          streamFailure("Mic unavailable")
+        }
 
       })
   }
@@ -243,7 +288,7 @@ internal object CameraMode {
       fullPhotoContext: Context? = null,
       promptForConsent: Boolean = false,
   ) {
-    if (active || Engine.state.value.running) return
+    if (active || (handsFree && fullPhotoContext != null) || Engine.state.value.running) return
     active = true
     resumeHands = false
     needsConsent = false
@@ -285,7 +330,9 @@ internal object CameraMode {
         session = created
         coroutineScope {
           launch(start = CoroutineStart.UNDISPATCHED) {
-            created.errors.collect { stop(it.description) }
+            created.errors.collect {
+              streamFailure(it.description)
+            }
           }
           launch(start = CoroutineStart.UNDISPATCHED) {
             var started = false
@@ -298,7 +345,7 @@ internal object CameraMode {
                     else captureFullPhoto(created, fullPhotoContext, quality, fps)
                   }
                 }
-                DeviceSessionState.STOPPED -> if (started) stop("Glasses ended the session")
+                DeviceSessionState.STOPPED -> if (started) interrupted("Glasses ended the session")
                 else -> Unit
               }
             }
@@ -307,12 +354,12 @@ internal object CameraMode {
           Log.i("MvpCamera", "Starting camera session, devMode=${Wearables.isDevMode}")
           created.start()
           delay(20_000)
-          if (fullPhotoContext == null && !startedStreaming()) stop("No camera frames received")
+          if (fullPhotoContext == null && !startedStreaming()) interrupted("No camera frames received")
         }
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        stop(e.message ?: "Camera failed")
+        streamFailure(e.message ?: "Camera failed")
       }
     }
   }
@@ -419,14 +466,12 @@ internal object CameraMode {
 
   private suspend fun openStream(created: DeviceSession, quality: VideoQuality, fps: Int) = coroutineScope {
     val video = created.addCamera(StreamConfiguration(videoQuality = quality, frameRate = fps, compressVideo = true))
-        .fold(onSuccess = { it.stream }, onFailure = { error, _ -> stop(error.description); null })
+        .fold(onSuccess = { it.stream }, onFailure = { error, _ -> streamFailure(error.description); null })
         ?: return@coroutineScope
     stream = video
-    if (handsFree) {
-      if (hidden) { stop("Open the camera to arm hands-free"); return@coroutineScope }
-      micActive = true
-      RecordingService.begin(app)
-      if (!handsFree) return@coroutineScope
+    if (handsFree && !RecordingService.active) {
+      stop("Hands-free service unavailable")
+      return@coroutineScope
     }
     configureInput()
     launch(start = CoroutineStart.UNDISPATCHED) {
@@ -438,7 +483,7 @@ internal object CameraMode {
         streaming = state == StreamState.STREAMING
         if (streaming) started = true
         if (handsFree && started && !streaming) controlsReady = false
-        if (started && (state == StreamState.CLOSED || state == StreamState.STOPPED)) stop("Camera preview ended")
+        if (started && (state == StreamState.CLOSED || state == StreamState.STOPPED)) interrupted("Camera stream ended")
         else status = state.toString()
       }
     }
@@ -457,9 +502,11 @@ internal object CameraMode {
         bytes += length
         if (!frame.isCodecConfig) frames++
         val now = SystemClock.elapsedRealtime()
-        lastVideoAt = now
-        if (handsFree && !controlsReady && streaming && RecordingService.active && inputRoute.isNotBlank()) {
+        if (!frame.isCodecConfig) lastVideoAt = now
+        if (handsFree && !controlsReady && streaming && RecordingService.active && inputRoute.isNotBlank() && lastVideoAt > 0) {
           controlsReady = true
+          everReady = true
+          reconnectAttempts = 0
           enabledAt = now
           micLabel = "Ready · one for video, two for photo"
           RecordingService.refresh()
@@ -470,6 +517,10 @@ internal object CameraMode {
           if (frame.width > 0 && frame.height > 0) aspect = frame.width.toFloat() / frame.height
           kbps = bytes * 8 / elapsed
           metrics = "${frame.width} × ${frame.height}   ${frames * 1000 / elapsed} fps   ${bytes * 8 / elapsed} kb/s HEVC"
+          bufferLine = if (output.preRoll > 0 && !recording) {
+            val bytesText = android.text.format.Formatter.formatFileSize(app, output.bufferedBytes.toLong())
+            "Pre-record   ${output.bufferedMs / 1000}s / ${output.preRoll}s · $bytesText"
+          } else ""
           Log.i("MvpCamera", metrics)
           frames = 0
           bytes = 0
@@ -478,7 +529,7 @@ internal object CameraMode {
         output.frame(data, length, frame.width, frame.height, frame.presentationTimeUs, frame.isCodecConfig, if (skipPreview || hidden) null else surface)
       }
     }
-    video.start().onFailure { error, _ -> stop(error.description) }
+    video.start().onFailure { error, _ -> streamFailure(error.description) }
   }
 
   fun setSurface(value: Surface?) {
@@ -489,7 +540,7 @@ internal object CameraMode {
   fun stopIfStreaming() {
     hidden = true
     cancelTimer()
-    if (handsReady) {
+    if (handsFree && !awaitingConsent) {
       output.releaseDecoder()
       return
     }
@@ -505,21 +556,28 @@ internal object CameraMode {
   }
 
   fun stop(message: String = "Preview closed") {
+    if (message == "Preview closed") resumeHands = false
+    if (handsFree) Log.i("MvpCamera", "Hands-free disarmed")
+    timeout?.cancel()
+    timeout = null
+    val service = background || handsFree
+    handsFree = false
+    if (service) RecordingService.end(app)
+    background = false
+    closeCamera(message)
+  }
+
+  private fun closeCamera(message: String) {
     cancelTimer()
     mic.stop()
     micActive = false
     micLabel = ""
     micLevel = 0
     kbps = 0
-    if (message == "Preview closed") resumeHands = false
-    timeout?.cancel()
-    timeout = null
     inputRoute = ""
     controlsReady = false
-    val service = background || handsFree
-    handsFree = false
-    if (service) RecordingService.end(app)
-    background = false
+    bufferLine = ""
+    metrics = ""
     monitor?.cancel()
     skipPreview = false
     splitPending = false
@@ -818,7 +876,7 @@ internal fun CameraScreen(
     focus.requestFocus()
     CameraMode.prepare(options)
     // Only the deliberate Home preview shortcut starts a camera. Never on reconnect or resume.
-    if (startPreview && registered && bluetoothGranted && connectionError == null) {
+    if (startPreview && !CameraMode.handsFree && registered && bluetoothGranted && connectionError == null) {
       CameraMode.start(quality, fps, request)
     }
   }
@@ -826,7 +884,7 @@ internal fun CameraScreen(
   fun leave(action: () -> Unit) {
     if (CameraMode.recording) exitAction = action else action()
   }
-  BackHandler { leave(onBack) }
+  BackHandler { if (CameraMode.handsFree) onBack() else leave(onBack) }
   if (exitAction != null) {
     AlertDialog(onDismissRequest = { exitAction = null },
         title = { Text("Finish recording?") },
@@ -838,7 +896,12 @@ internal fun CameraScreen(
         }) { Text("Finish & close") } },
         dismissButton = { TextButton(onClick = { exitAction = null }) { Text("Keep recording") } })
   }
-  DisposableEffect(Unit) { onDispose { CameraMode.stop(); CameraMode.setSurface(null) } }
+  DisposableEffect(Unit) {
+    onDispose {
+      if (!CameraMode.handsFree) CameraMode.stop()
+      CameraMode.setSurface(null)
+    }
+  }
   Scaffold(
       bottomBar = {
         if (CameraMode.recording) Surface(color = Color(0xFF4C101D)) {
@@ -862,7 +925,7 @@ internal fun CameraScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { leave(onBack) }) { Text("‹ Home") }
+        TextButton(onClick = { if (CameraMode.handsFree) onBack() else leave(onBack) }) { Text("‹ Home") }
         Spacer(Modifier.weight(1f))
         val audio = when {
           CameraMode.handsFree -> "HANDS-FREE"
@@ -870,7 +933,7 @@ internal fun CameraScreen(
           options.value("whistle") > 0 -> "WHISTLE"
           else -> "SILENT"
         }
-        Text("${quality.name}  /  $fps FPS  /  $audio", style = MaterialTheme.typography.labelMedium,
+        Text("DAT  /  ${quality.name}  /  $fps FPS  /  $audio", style = MaterialTheme.typography.labelMedium,
             fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
       }
       BoxWithConstraints(
@@ -906,7 +969,7 @@ internal fun CameraScreen(
           modifier = Modifier.width(previewWidth).aspectRatio(CameraMode.aspect),
         )
         if (!CameraMode.streaming && !CameraMode.recording) {
-          StandbyFinder(if (CameraMode.active) "CONNECTING" else "STANDBY")
+          StandbyFinder(if (CameraMode.active) "CONNECTING" else if (CameraMode.handsFree) "WAITING FOR GLASSES" else "STANDBY")
           Canvas(Modifier.matchParentSize().padding(20.dp)) {
             val mark = Color(0xFF525C64)
             val edge = 15.dp.toPx()
@@ -951,8 +1014,8 @@ internal fun CameraScreen(
             Modifier.align(Alignment.TopCenter).background(Color(0xFF990E27)).padding(6.dp),
             color = Color.White, style = MaterialTheme.typography.labelMedium)
       }
-      if (!CameraMode.recording && CameraMode.streaming && options.value("buffer") > 0 && !options.enabled("sound"))
-        Text("Pre-record active · up to ${options.value("buffer")}s", style = MaterialTheme.typography.labelMedium, color = Accent)
+      if (!CameraMode.recording && CameraMode.bufferLine.isNotEmpty())
+        Text(CameraMode.bufferLine, style = MaterialTheme.typography.labelMedium, color = Accent)
       if (CameraMode.micLabel.isNotEmpty()) {
         Text(listOf(CameraMode.micLabel, CameraMode.inputRoute).filter { it.isNotBlank() }.joinToString(" · "), color = Accent, style = MaterialTheme.typography.labelMedium)
         LinearProgressIndicator(progress = { CameraMode.micLevel / 100f }, modifier = Modifier.fillMaxWidth())
@@ -980,14 +1043,15 @@ internal fun CameraScreen(
           val cancel = CameraMode.countdown > 0 || CameraMode.burstRemaining > 0
           Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly,
               verticalAlignment = Alignment.CenterVertically) {
-            CaptureKey(if (CameraMode.active) "Close" else "Preview", 0, true, CameraMode.active) {
+            CaptureKey(if (CameraMode.active) "Close" else "Preview", 0,
+                CameraMode.active || !CameraMode.handsFree, CameraMode.active) {
               if (CameraMode.active) leave { CameraMode.stop() } else CameraMode.start(quality, fps, request)
             }
             CaptureKey(when {
               cancel -> "Cancel"
               !CameraMode.active -> "Full photo"
               else -> "Photo"
-            }, 1, !CameraMode.active || CameraMode.streaming, cancel) {
+            }, 1, (!CameraMode.active && !CameraMode.handsFree) || CameraMode.streaming, cancel) {
               when {
                 cancel -> CameraMode.cancelTimer()
                 !CameraMode.active -> CameraMode.start(quality, fps, request, fullPhotoContext = context.applicationContext)
@@ -1004,7 +1068,7 @@ internal fun CameraScreen(
       if (!showLibrary && registered && bluetoothGranted && connectionError == null && (!CameraMode.active || CameraMode.handsFree))
         HandsFreePanel(options, request, showHands)
       CameraSettings(options, ring, grade)
-      if (!CameraMode.active) {
+      if (!CameraMode.active && !CameraMode.handsFree) {
         var libraryOptions by remember { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           OutlinedButton(onClick = { libraryOptions = !libraryOptions },
