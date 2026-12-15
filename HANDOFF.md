@@ -110,6 +110,13 @@ Compare the certificate SHA-256 above before using adb install -r. The upstream 
 - Verified synthetic USB round trip through the real phone app-private storage: original import, authenticated Antigravity plan, explicit approval request, result returned to phone with an identical SHA-256, and repeated polling did not rerun the request. Deleted only the synthetic phone job afterward. Gallery, speech and Save result UI still need hands-on verification. Background-launch policy blocked leaving a hidden watcher running. Use the foreground watch command when processing jobs.
 - Modified: .gitignore, AGENTS.md, SPEC.md, ROADMAP.md, HANDOFF.md, app/src/main/java/com/keonyrus/tupovision/{MainActivity,AgentWorkspace}.kt, tools/{agent_workspace,media_benchmark}.py. Firmware, privacy settings, original media and rollback tag/APK preserved.
 
+## 2026-12-15 — Local media review and processing
+
+- Camera Originals library browses the full saved list and previews supported photos and videos before export.
+- Completed AI Workspace jobs offer a source/result review with separate playback. Selected presets can run locally through the USB bridge after explicit phone confirmation. The bridge advertises and validates its supported presets.
+- Signed debug build and Android lint passed. Exercised direct preset dispatch, unsupported presets, stale agent approvals, original return, and duplicate-request handling using synthetic bridge inputs. In-app playback and complete preset flow still require a device check.
+- Modified HANDOFF.md, app/src/main/java/com/keonyrus/tupovision/{AgentWorkspace,CameraMode,MediaReview}.kt and tools/agent_workspace.py. No changes to firmware, capture consent, rollback artifacts or media originals.
+
 ## Next Prompt Queue
 
 > Continue native-first acquisition. Compare repeat takes of the same fixed low-light scene at native settings and DAT HIGH/30 on the two branches. Evaluate shadow detail, highlight clipping, motion trails, and color using preserved originals and preview derivatives. Validate physical ring full-photo control and implement gallery playback and authenticated wireless original transfer. Keep the firmware and rollback checkpoints intact.

@@ -125,6 +125,9 @@ internal fun AgentWorkspaceScreen(context: Context, onBack: () -> Unit) {
   var pending by remember { mutableStateOf(false) }
   var requestPending by remember { mutableStateOf(false) }
   var exportFile by remember { mutableStateOf<Pair<File, String>?>(null) }
+  var reviewOpen by remember(job) { mutableStateOf(false) }
+  var presetMenu by remember(job) { mutableStateOf(false) }
+  var presetToApprove by remember(job) { mutableStateOf<Pair<String, String>?>(null) }
   val scope = rememberCoroutineScope()
   val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { media = it ?: media }
   val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -235,6 +238,7 @@ internal fun AgentWorkspaceScreen(context: Context, onBack: () -> Unit) {
       val selected = job
       val task = remember(selected) { selected?.let { AgentJobs.json(File(it, "task.json")) } }
       Text(task?.optString("instructions").orEmpty())
+      val sourceName = task?.optString("media").orEmpty()
       val phase = snapshot?.optString("phase").orEmpty()
       Text(if (requestPending) "Request queued for PC" else snapshot?.optString("message") ?: "Waiting for USB transfer")
       val ready = phase in setOf("ready", "approval", "complete", "error") && !requestPending
@@ -258,16 +262,68 @@ internal fun AgentWorkspaceScreen(context: Context, onBack: () -> Unit) {
           send("render", "proposal", proposal.optString("id"))
         }) { Text("Approve ${proposal.optString("preset")}") }
       }
+      val availablePresets = capabilities?.optJSONArray("presets")
+      val video = sourceName.substringAfterLast('.') in setOf("mp4", "mov", "mkv", "webm")
+      if (video && availablePresets != null) {
+        val labels = mapOf(
+            "low-light-pro" to "Low Light Pro",
+            "cinema-hdr" to "Cinema HDR",
+            "pro-log" to "Prepare for Resolve",
+            "cinema-4k" to "Cinema 4K",
+        )
+        Box {
+          OutlinedButton(enabled = ready, onClick = { presetMenu = true }) { Text("Choose PC preset") }
+          DropdownMenu(expanded = presetMenu, onDismissRequest = { presetMenu = false }) {
+            for (index in 0 until availablePresets.length()) {
+              val id = availablePresets.optString(index)
+              val label = labels[id] ?: continue
+              DropdownMenuItem(text = { Text(label) }, onClick = {
+                presetMenu = false
+                presetToApprove = id to label
+              })
+            }
+          }
+        }
+      }
+      presetToApprove?.let { (id, label) ->
+        AlertDialog(
+            onDismissRequest = { presetToApprove = null },
+            title = { Text(label) },
+            text = { Text("Run this preset on the PC using a copy of your original?") },
+            confirmButton = {
+              TextButton(enabled = ready, onClick = {
+                presetToApprove = null
+                send("render-preset", "preset", id)
+              }) { Text("Run preset") }
+            },
+            dismissButton = { TextButton(onClick = { presetToApprove = null }) { Text("Cancel") } },
+        )
+      }
       if (phase != "complete") OutlinedButton(enabled = ready, onClick = {
         send("render", "proposal", "original")
       }) { Text("Return original") }
       if (phase == "complete" && selected != null) {
         val resultName = snapshot?.optString("result").orEmpty()
         if (resultName.matches(Regex("result\\.(mp4|mov|mkv|webm|heic|jpg|png|webp)"))) {
-          Button(onClick = {
-            exportFile = File(selected, resultName) to snapshot?.optString("sha256").orEmpty()
-            export.launch("Meta-Vision-${selected.name.take(8)}.${resultName.substringAfterLast('.')}")
-          }) { Text("Save result") }
+          val completed = File(selected, resultName)
+          val saveResult = {
+            exportFile = completed to snapshot?.optString("sha256").orEmpty()
+            export.launch("Meta-Vision-${selected.name.take(8)}.${completed.extension}")
+          }
+          val original = File(selected, sourceName)
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (sourceName.startsWith("source.") && original.isFile) {
+              OutlinedButton(onClick = { reviewOpen = true }) { Text("Review result") }
+            }
+            Button(onClick = saveResult) { Text("Save result") }
+          }
+          if (reviewOpen) MediaReview(
+              title = "Review result",
+              original = original,
+              result = completed,
+              onClose = { reviewOpen = false },
+              onExport = saveResult,
+          )
         }
       }
     }

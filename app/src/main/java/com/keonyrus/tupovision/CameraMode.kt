@@ -448,20 +448,16 @@ internal fun CameraScreen(
       }
     }
     PreviewGradeControls(grade)
-    TextButton(onClick = { showLibrary = !showLibrary }) {
-      Text(if (showLibrary) "Hide originals" else "Originals library")
-    }
-    if (showLibrary) {
-      if (library.isEmpty()) Text("No saved originals")
-      library.take(25).forEach { file ->
-        TextButton(enabled = !CameraMode.active, onClick = {
+    TextButton(enabled = !CameraMode.active, onClick = { showLibrary = true }) { Text("Originals library") }
+  }
+  if (showLibrary) {
+    OriginalsGallery(
+        files = library,
+        onClose = { showLibrary = false },
+        onExport = { file ->
           selectedFile = file
           exportMedia.launch(file.name)
-        }) {
-          val date = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.lastModified()))
-          Text("Export ${file.extension.uppercase()} · $date")
-        }
-      }
-    }
+        },
+    )
   }
 }

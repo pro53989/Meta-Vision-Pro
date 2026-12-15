@@ -123,7 +123,7 @@ def detect() -> dict[str, object]:
             except (ValueError, OSError, subprocess.TimeoutExpired):
                 state["reason"] = "Authentication or sandbox probe unavailable"
         agents[label] = state
-    return {"agents": agents, "tools": {name: bool(path) for name, path in tool_paths().items()}}
+    return {"agents": agents, "tools": {name: bool(path) for name, path in tool_paths().items()}, "presets": PRESETS}
 
 
 class Phone:
@@ -302,8 +302,12 @@ def requests(job: Path, source: Path, phone: Phone) -> None:
                 local_json(job / "proposal.json", proposal)
                 append_history(job, {"phase": "proposed", **proposal})
                 status(job, phone, "approval", "Review the processing plan", proposal=proposal)
-            elif request.get("action") == "render":
-                if request.get("proposal") == "original":
+            elif request.get("action") in ("render", "render-preset"):
+                if request["action"] == "render-preset":
+                    preset = request.get("preset")
+                    if preset not in PRESETS:
+                        raise ValueError("Unsupported processing preset")
+                elif request.get("proposal") == "original":
                     preset = "original"
                 else:
                     proposal = json.loads((job / "proposal.json").read_text(encoding="utf-8"))
