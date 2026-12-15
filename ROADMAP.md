@@ -9,20 +9,15 @@
 5. Compare repeat captures on native Meta, DAT 1.0.1 and the separate DAT 1.1.1 worktree. Request HIGH/30 on DAT and record actual dimensions, FPS, bitrate, dropped frames, audio and color metadata. Keep firmware and rollback checkpoints fixed.
 6. Add and validate foreground ring full-photo capture, gallery playback and secure wireless transfer. Retain standard consent and camera indicators.
 
-## Highest-impact follow-up work
+## Studio camera status and remaining priorities
 
-The camera branch includes Originals browsing, favorites, batch import, gallery copy, share, direct Workspace selection, an in-app recording exit guard and verified PC return transfers. See HANDOFF.md for checks still needed. Remaining priorities in order:
+Camera checkpoint 1c3f7ee includes opt-in phone audio, whistle triggers, thermal and storage guards, limited clip recovery, selected-folder import, paired HTTPS transfers, screen-off recording service, bounded pre-record, phone battery and storage estimates, bookmarks, sequential photos, three profiles, monitor aids, Steady Color and Auto Low Light. See HANDOFF.md for restrictions and measured evidence.
 
-1. Verify sustained capture on hardware. Test segment playback, dropped frames, thermal load, storage stops, interrupted-file recovery and remote latency.
-2. Offer optional synchronized audio with explicit microphone permission, an input meter, mute, drift checks and fallback to video-only. Keep HEVC video unchanged.
-3. Simplify native HLG acquisition with Android share-to-import, duplicate detection, batch queues and original metadata checks. Use the physical shutter unless an official API exposes native recording.
-4. Add resumable transfers, progress, cancellation, retry and verified backup status. Investigate an authenticated local Wi-Fi bridge that needs no developer debugging.
-5. Add recording bookmarks, highlight extraction, burst and interval photos, custom capture profiles and ring feedback. Explore a bounded pre-record buffer only during an explicitly active, indicated preview.
-6. Add a battery and storage time estimate, connection diagnostics and a clear indication when the stream stalls. Explore user-controlled preview recovery after short interruptions.
-7. Improve monitoring with histogram, focus peaking, preview zoom and LUT comparison. Benchmark memory and power for each overlay.
-8. Validate matched low-light, motion and HDR processing with synchronized comparisons. Verify color tags and audio after every export.
-9. Add opt-in AI memory, model fallback, usage and budget controls. Preserve local-only workflows.
-10. Evaluate background recording, locked-screen remote access and proprietary BLE devices only where Android and the glasses SDK permit them. Preserve privacy indicators.
+1. Verify real glasses audio offset and drift, long sessions, notification stop, screen lock, heat and recovery after storage or connection interruptions.
+2. Test whistle thresholds against ambient noise, ring timing and false triggers. Check Photo sequences at different link speeds.
+3. Verify imports from actual Meta exports, direct Wi-Fi transfers on large clips, pairing renewal, retries, progress and cancellation.
+4. Benchmark steady color, low-light, stabilization and HLG processing with repeatable scenes. Explore highlight extraction, LUTs, motion-aware correction and manual software grading for stills.
+5. Add opt-in AI memory, model fallback, usage and budget controls. Preserve local-only workflows.
 
 ## 1. Foundation
 
