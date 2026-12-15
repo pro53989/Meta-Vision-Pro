@@ -9,7 +9,7 @@ import java.io.File
 import java.nio.ByteBuffer
 
 internal class HevcOutput {
-  private val parameters = mutableMapOf<Int, ByteArray>()
+  private val headers = AnnexBHeaders()
   private var decoder: MediaCodec? = null
   private var synced = false
   private var muxer: MediaMuxer? = null
@@ -20,43 +20,36 @@ internal class HevcOutput {
   var destination: File? = null
     private set
 
-  fun arm(file: File) {
+  var written = 0L
+    private set
+  private var rotate: ((Boolean, Long) -> File?)? = null
+
+  fun arm(file: File, next: (Boolean, Long) -> File?) {
     check(destination == null)
+    rotate = next
     destination = file
   }
 
-  fun frame(data: ByteArray, width: Int, height: Int, timeUs: Long, config: Boolean, surface: Surface?) {
-    val starts = mutableListOf<Pair<Int, Int>>()
-    var offset = 0
-    while (offset + 3 < data.size) {
-      val prefix = when {
-        data[offset] != 0.toByte() || data[offset + 1] != 0.toByte() -> 0
-        data[offset + 2] == 1.toByte() -> 3
-        data[offset + 2] == 0.toByte() && data[offset + 3] == 1.toByte() -> 4
-        else -> 0
-      }
-      if (prefix != 0) starts.add(offset to prefix)
-      offset += if (prefix == 0) 1 else prefix
-    }
-    var key = false
-    for ((index, start) in starts.withIndex()) {
-      val (begin, prefix) = start
-      val header = begin + prefix
-      if (header >= data.size) continue
-      val type = (data[header].toInt() ushr 1) and 63
-      if (type in 32..34) parameters[type] = data.copyOfRange(begin, starts.getOrNull(index + 1)?.first ?: data.size)
-      if (type in 16..21) key = true
-    }
-    if (config || starts.isEmpty()) return
+  fun frame(data: ByteArray, length: Int, width: Int, height: Int, timeUs: Long, config: Boolean, surface: Surface?) {
+    val key = headers.scan(data, length) ?: return
+    if (config) return
     fun format(): MediaFormat? {
-      if (parameters.size != 3 || width <= 0 || height <= 0) return null
+      if (headers.parameters.size != 3 || width <= 0 || height <= 0) return null
       val csd = ByteArrayOutputStream()
-      for (type in 32..34) csd.write(parameters.getValue(type))
+      for (type in 32..34) csd.write(headers.parameters.getValue(type))
       return MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, width, height).apply {
         setByteBuffer("csd-0", ByteBuffer.wrap(csd.toByteArray()))
       }
     }
 
+    if (muxer != null && key && lastUs >= 0) {
+      val next = rotate
+      val file = next?.invoke(key, timeUs - firstUs)
+      if (file != null) {
+        checkNotNull(finish()) { "Could not finalize previous clip" }
+        arm(file, next)
+      }
+    }
     val target = destination
     if (target != null && muxer == null && key) {
       format()?.let { videoFormat ->
@@ -70,10 +63,11 @@ internal class HevcOutput {
     muxer?.let { writer ->
       val pts = maxOf(timeUs - firstUs, lastUs + 1)
       val flags = if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-      writer.writeSampleData(track, ByteBuffer.wrap(data), MediaCodec.BufferInfo().apply {
-        set(0, data.size, pts, flags)
+      writer.writeSampleData(track, ByteBuffer.wrap(data, 0, length), MediaCodec.BufferInfo().apply {
+        set(0, length, pts, flags)
       })
       lastUs = pts
+      written += length
     }
 
     if (surface?.isValid != true) return
@@ -100,12 +94,12 @@ internal class HevcOutput {
     }
     val buffer = checkNotNull(codec.getInputBuffer(slot))
     buffer.clear()
-    if (data.size > buffer.remaining()) {
+    if (length > buffer.remaining()) {
       releaseDecoder()
       return
     }
-    buffer.put(data)
-    codec.queueInputBuffer(slot, 0, data.size, timeUs, 0)
+    buffer.put(data, 0, length)
+    codec.queueInputBuffer(slot, 0, length, timeUs, 0)
     synced = true
   }
 
@@ -124,6 +118,8 @@ internal class HevcOutput {
     writer?.let { runCatching { it.release() } }
     muxer = null
     destination = null
+    written = 0
+    rotate = null
     lastUs = -1L
     val temporary = staging(target)
     if (complete && temporary.renameTo(target)) return target

@@ -101,6 +101,11 @@ class MainActivity : ComponentActivity() {
   override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean =
       (cameraOpen && ring.handle(event)) || super.onKeyUp(keyCode, event)
 
+  override fun onPause() {
+    ring.cancel()
+    super.onPause()
+  }
+
   internal fun fullPhotoFromRing() {
     if (!Engine.state.value.registered || CameraMode.active) return
     CameraMode.start(com.meta.wearable.dat.camera.types.VideoQuality.HIGH, 15,

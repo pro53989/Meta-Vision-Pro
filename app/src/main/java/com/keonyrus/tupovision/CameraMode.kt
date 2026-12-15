@@ -24,6 +24,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.Canvas
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.meta.wearable.dat.camera.addCamera
@@ -60,7 +62,8 @@ internal object CameraMode {
     private set
   var needsConsent by mutableStateOf(false)
     private set
-  private var pendingFullPhoto: Context? = null
+  private var awaitingConsent = false
+  private var pendingFullPhoto = false
   var libraryRevision by mutableIntStateOf(0)
     private set
   private var shooting by mutableStateOf(false)
@@ -81,7 +84,7 @@ internal object CameraMode {
     if (active || Engine.state.value.running) return
     active = true
     needsConsent = false
-    pendingFullPhoto = fullPhotoContext
+    pendingFullPhoto = fullPhotoContext != null
     status = "Checking camera access"
     metrics = ""
     aspect = 9f / 16f
@@ -101,7 +104,9 @@ internal object CameraMode {
             needsConsent = true
             return@launch
           }
-          if (request(Permission.CAMERA) != PermissionStatus.Granted) {
+          awaitingConsent = true
+          val granted = try { request(Permission.CAMERA) } finally { awaitingConsent = false }
+          if (granted != PermissionStatus.Granted) {
             stop("Meta AI did not grant camera access")
             needsConsent = true
             return@launch
@@ -194,9 +199,9 @@ internal object CameraMode {
     }
   }
 
-  fun requestConsent(quality: VideoQuality, fps: Int, request: suspend (Permission) -> PermissionStatus) {
+  fun requestConsent(context: Context, quality: VideoQuality, fps: Int, request: suspend (Permission) -> PermissionStatus) {
     if (!needsConsent) return
-    start(quality, fps, request, fullPhotoContext = pendingFullPhoto, promptForConsent = true)
+    start(quality, fps, request, fullPhotoContext = if (pendingFullPhoto) context.applicationContext else null, promptForConsent = true)
   }
 
   private fun startedStreaming(): Boolean = metrics.isNotEmpty()
@@ -222,11 +227,15 @@ internal object CameraMode {
       var windowStart = SystemClock.elapsedRealtime()
       var bytes = 0L
       var frames = 0
+      // One reusable scratch buffer per session. Both muxer and codec consume it synchronously.
+      var data = ByteArray(0)
       video.videoStream.collect { frame ->
         val buffer = frame.buffer.duplicate()
-        val data = ByteArray(buffer.remaining()).also { buffer.get(it) }
-        if (!frame.isCompressed || data.isEmpty()) return@collect
-        bytes += data.size
+        val length = buffer.remaining()
+        if (!frame.isCompressed || length == 0) return@collect
+        if (length > data.size) data = ByteArray(length)
+        buffer.get(data, 0, length)
+        bytes += length
         if (!frame.isCodecConfig) frames++
         val now = SystemClock.elapsedRealtime()
         val elapsed = now - windowStart
@@ -238,7 +247,7 @@ internal object CameraMode {
           bytes = 0
           windowStart = now
         }
-        output.frame(data, frame.width, frame.height, frame.presentationTimeUs, frame.isCodecConfig, surface)
+        output.frame(data, length, frame.width, frame.height, frame.presentationTimeUs, frame.isCodecConfig, if (skipPreview) null else surface)
       }
     }
     video.start().onFailure { error, _ -> stop(error.description) }
@@ -250,10 +259,15 @@ internal object CameraMode {
   }
 
   fun stopIfStreaming() {
-    if (session != null) stop()
+    if (session != null || (active && !awaitingConsent)) stop()
   }
 
   fun stop(message: String = "Preview closed") {
+    cancelTimer()
+    monitor?.cancel()
+    skipPreview = false
+    splitPending = false
+    recordInfo = ""
     val saved = output.finish()
     if (saved != null) libraryRevision++
     recording = false
@@ -269,7 +283,42 @@ internal object CameraMode {
     status = if (saved == null) message else "$message · saved ${saved.name}"
   }
 
+  var countdown by mutableIntStateOf(0)
+    private set
+  private var timer: Job? = null
+  private var monitor: Job? = null
+  private var skipPreview = false
+  var splitPending by mutableStateOf(false)
+    private set
+
+  fun splitClip() {
+    if (recording && output.written > 0) splitPending = true
+  }
+
+  var recordInfo by mutableStateOf("")
+    private set
+
+  fun cancelTimer() {
+    timer?.cancel()
+    timer = null
+    countdown = 0
+  }
+
   fun photo(context: Context) {
+    if (!streaming || shooting || countdown > 0) return
+    val app = context.applicationContext
+    val seconds = CameraOptions(app).value("delay")
+    timer = scope.launch {
+      for (second in seconds downTo 1) {
+        countdown = second
+        delay(1000)
+      }
+      countdown = 0
+      capture(app)
+    }
+  }
+
+  private fun capture(context: Context) {
     val video = stream ?: return
     if (!streaming || shooting) return
     shooting = true
@@ -306,16 +355,65 @@ internal object CameraMode {
     }
   }
 
+  private fun endRecording(reason: String) {
+    monitor?.cancel()
+    recording = false
+    skipPreview = false
+    splitPending = false
+    recordInfo = ""
+    val file = output.finish()
+    if (file != null) libraryRevision++
+    status = "$reason · " + if (file == null) "No complete clip" else "Saved ${file.name}"
+  }
+
   fun toggleRecording(context: Context) {
-    if (recording) {
-      val file = output.finish()
-      if (file != null) libraryRevision++
-      recording = false
-      status = if (file == null) "No complete recording" else "Saved ${file.name}"
-    } else if (streaming) {
-      runCatching { output.arm(mediaFile(context, "mp4")) }
-          .onSuccess { recording = true; status = "Recording HEVC · video only" }
-          .onFailure { status = it.message ?: "Cannot open recording" }
+    if (recording) return endRecording("Stopped")
+    if (!streaming) return
+    val app = context.applicationContext
+    val options = CameraOptions(app)
+    val policy = options.policy
+    val directory = app.filesDir
+    policy.stopReason(0, 0, directory.usableSpace)?.let { status = it; return }
+    var clip = 1
+    try {
+      output.arm(mediaFile(app, "mp4")) { key, us ->
+        if ((key && splitPending) || policy.rotate(key, us)) {
+          splitPending = false
+          val next = mediaFile(app, "mp4")
+          clip++
+          libraryRevision++
+          next
+        } else null
+      }
+    } catch (e: Exception) {
+      status = e.message ?: "Cannot open recording"
+      return
+    }
+    recording = true
+    status = "HEVC · video only"
+    skipPreview = options.enabled("economy")
+    if (skipPreview) output.releaseDecoder()
+    monitor = scope.launch {
+      val start = SystemClock.elapsedRealtime()
+      var lastWrite = start
+      var previous = 0L
+      while (isActive && recording) {
+        val now = SystemClock.elapsedRealtime()
+        val elapsed = now - start
+        val bytes = output.written
+        if (bytes != previous) lastWrite = now
+        previous = bytes
+        val available = directory.usableSpace
+        val reason = policy.stopReason(elapsed, now - lastWrite, available)
+        if (reason != null) {
+          endRecording(reason)
+          break
+        }
+        val clock = "%02d:%02d".format(elapsed / 60000, elapsed / 1000 % 60)
+        recordInfo = if (bytes == 0L) "Waiting for keyframe · $clock"
+          else "REC $clock · Clip $clip · ${bytes / 1024} KiB · ${available / 1048576} MiB free"
+        delay(500)
+      }
     }
   }
 
@@ -352,8 +450,15 @@ internal fun CameraScreen(
     onBack: () -> Unit,
     request: suspend (Permission) -> PermissionStatus,
 ) {
-  var quality by remember { mutableStateOf(VideoQuality.HIGH) }
-  var fps by remember { mutableIntStateOf(15) }
+  val options = remember { CameraOptions(context) }
+  val quality = options.quality
+  val fps = options.fps
+  val view = androidx.compose.ui.platform.LocalView.current
+  DisposableEffect(view, CameraMode.active, options.enabled("awake", true)) {
+    val previous = view.keepScreenOn
+    if (CameraMode.active && options.enabled("awake", true)) view.keepScreenOn = true
+    onDispose { view.keepScreenOn = previous }
+  }
   var showLibrary by remember { mutableStateOf(false) }
   var selectedFile by remember { mutableStateOf<File?>(null) }
   val library = remember(CameraMode.libraryRevision, showLibrary) {
@@ -365,90 +470,122 @@ internal fun CameraScreen(
     if (source != null && uri != null) CameraMode.exportOriginal(context, source, uri)
   }
   val focus = remember { FocusRequester() }
-  val grade = remember { PreviewGrade() }
+  val grade = remember { PreviewGrade(options) }
   val importMedia = rememberLauncherForActivityResult(OpenDocument()) { uri ->
     if (uri != null) CameraMode.importNative(context, uri)
   }
   LaunchedEffect(focus) { focus.requestFocus() }
   BackHandler(onBack = onBack)
   DisposableEffect(Unit) { onDispose { CameraMode.stop(); CameraMode.setSurface(null) } }
-  Column(
-      Modifier.fillMaxSize().safeDrawingPadding()
-          .onPreviewKeyEvent { ring.handle(it.nativeKeyEvent) }
-          .focusRequester(focus).focusable()
-          .verticalScroll(rememberScrollState()).padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-  ) {
-    TextButton(onClick = onBack) { Text("Assistant") }
-    Text("Glasses camera", style = MaterialTheme.typography.headlineSmall)
-    BoxWithConstraints(
-        Modifier.fillMaxWidth().height(350.dp).background(Color.Black),
-        contentAlignment = Alignment.Center,
+  Scaffold(
+      bottomBar = {
+        if (CameraMode.recording) Surface(color = Color(0xFF4C101D)) {
+          Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(CameraMode.recordInfo, Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.labelMedium)
+            TextButton(enabled = !CameraMode.splitPending, onClick = CameraMode::splitClip) {
+              Text(if (CameraMode.splitPending) "Splitting…" else "Split")
+            }
+            Button(onClick = { CameraMode.toggleRecording(context) }) { Text("Stop") }
+          }
+        }
+      },
+  ) { insets ->
+    Column(
+        Modifier.fillMaxSize().padding(insets)
+            .onPreviewKeyEvent { ring.handle(it.nativeKeyEvent) }
+            .focusRequester(focus).focusable()
+            .verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      val previewWidth = minOf(maxWidth, maxHeight * CameraMode.aspect)
-      AndroidView(
-        factory = { viewContext ->
-          TextureView(viewContext).apply {
-            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-              private var surface: Surface? = null
-              override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-                surface = Surface(texture).also(CameraMode::setSurface)
-              }
-              override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
-              override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
-              override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
-                CameraMode.setSurface(null)
-                surface?.release()
-                surface = null
-                return true
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = onBack) { Text("‹ Assistant") }
+        Text("DAT · ${quality.name} / $fps fps · Video only", style = MaterialTheme.typography.labelLarge)
+      }
+      BoxWithConstraints(
+          Modifier.fillMaxWidth().height(350.dp).background(Color.Black),
+          contentAlignment = Alignment.Center,
+      ) {
+        val previewWidth = minOf(maxWidth, maxHeight * CameraMode.aspect)
+        AndroidView(
+          factory = { viewContext ->
+            TextureView(viewContext).apply {
+              surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                private var surface: Surface? = null
+                override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                  surface = Surface(texture).also(CameraMode::setSurface)
+                }
+                override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+                override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+                override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+                  CameraMode.setSurface(null)
+                  surface?.release()
+                  surface = null
+                  return true
+                }
               }
             }
+          },
+          update = { grade.apply(it, options.enabled("zebra")) },
+          modifier = Modifier.width(previewWidth).aspectRatio(CameraMode.aspect),
+        )
+        if (CameraMode.recording && options.enabled("economy")) {
+          Box(Modifier.matchParentSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            Text("Video preview paused")
           }
-        },
-        update = grade::apply,
-        modifier = Modifier.width(previewWidth).aspectRatio(CameraMode.aspect),
-      )
-    }
-    Text(CameraMode.metrics.ifEmpty { "Waiting for stream metrics" })
-    Text(CameraMode.status, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-    if (CameraMode.needsConsent) {
-      TextButton(onClick = { CameraMode.requestConsent(quality, fps, request) }) {
-        Text("Open Meta AI camera consent")
+        } else {
+          Canvas(Modifier.width(previewWidth).aspectRatio(CameraMode.aspect)) {
+            val ink = Color.White.copy(alpha = 0.7f)
+            val w = size.width
+            val h = size.height
+            if (options.enabled("grid")) for (i in 1..2) {
+              drawLine(ink, Offset(w*i/3, 0f), Offset(w*i/3, h))
+              drawLine(ink, Offset(0f, h*i/3), Offset(w, h*i/3))
+            }
+            if (options.enabled("safe")) drawRect(ink, Offset(w*.05f, h*.05f), size * .9f,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+            if (options.enabled("center")) drawCircle(ink, 5.dp.toPx(),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+          }
+        }
+        if (CameraMode.countdown > 0) Text(CameraMode.countdown.toString(), style = MaterialTheme.typography.displayLarge)
+        if (CameraMode.recording) Text(if (CameraMode.recordInfo.startsWith("REC")) "● REC" else "ARMED",
+            Modifier.align(Alignment.TopCenter).background(Color(0xFF990E27)).padding(6.dp),
+            color = Color.White, style = MaterialTheme.typography.labelMedium)
       }
-    }
-    TextButton(enabled = !CameraMode.active, onClick = { importMedia.launch(arrayOf("video/*", "image/*")) }) {
-      Text("Import native media")
-    }
-    if (bluetoothGranted && registered) {
-      TextButton(enabled = !CameraMode.active, onClick = {
-        CameraMode.start(quality, fps, request, fullPhotoContext = context.applicationContext)
-      }) { Text("Full-resolution photo · experimental") }
-    }
-    RingSettings(ring)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      TextButton(enabled = !CameraMode.active, onClick = {
-        val choices = VideoQuality.entries
-        quality = choices[(quality.ordinal + 1) % choices.size]
-      }) { Text("Resolution · ${quality.name}") }
-      TextButton(enabled = !CameraMode.active, onClick = { fps = if (fps == 30) 7 else if (fps == 7) 15 else 30 }) {
-        Text("Requested · $fps fps")
-      }
-    }
-    when {
-      !bluetoothGranted -> Button(onClick = onPermissions) { Text("Allow Bluetooth access") }
-      !registered -> Button(onClick = onRegister) { Text("Link glasses through Meta AI") }
-      else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = {
-          if (CameraMode.active) CameraMode.stop() else CameraMode.start(quality, fps, request)
-        }) { Text(if (CameraMode.active) "Close" else "Preview") }
-        Button(enabled = CameraMode.streaming, onClick = { CameraMode.photo(context) }) { Text("Photo") }
-        Button(enabled = CameraMode.streaming || CameraMode.recording, onClick = { CameraMode.toggleRecording(context) }) {
-          Text(if (CameraMode.recording) "Stop REC" else "REC")
+      if (options.enabled("metrics", true)) Text(CameraMode.metrics.ifEmpty { "Waiting for stream metrics" })
+      Text(CameraMode.status, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+      if (CameraMode.needsConsent) {
+        TextButton(onClick = { CameraMode.requestConsent(context, quality, fps, request) }) {
+          Text("Open Meta AI camera consent")
         }
       }
+      when {
+        !bluetoothGranted -> Button(onClick = onPermissions) { Text("Allow Bluetooth access") }
+        !registered -> Button(onClick = onRegister) { Text("Link glasses through Meta AI") }
+        else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedButton(onClick = {
+            if (CameraMode.active) CameraMode.stop() else CameraMode.start(quality, fps, request)
+          }) { Text(if (CameraMode.active) "Close" else "Preview") }
+          Button(enabled = CameraMode.streaming, onClick = {
+            if (CameraMode.countdown > 0) CameraMode.cancelTimer() else CameraMode.photo(context)
+          }) { Text(if (CameraMode.countdown > 0) "Cancel" else "Photo") }
+          Button(enabled = CameraMode.streaming || CameraMode.recording, onClick = { CameraMode.toggleRecording(context) }) {
+            Text(if (CameraMode.recording) "Stop REC" else "REC")
+          }
+        }
+      }
+      CameraSettings(options, ring, grade)
+      TextButton(enabled = !CameraMode.active, onClick = { importMedia.launch(arrayOf("video/*", "image/*")) }) {
+        Text("Import native media")
+      }
+      if (bluetoothGranted && registered) {
+        TextButton(enabled = !CameraMode.active, onClick = {
+          CameraMode.start(quality, fps, request, fullPhotoContext = context.applicationContext)
+        }) { Text("Full-resolution photo · experimental") }
+      }
+      TextButton(enabled = !CameraMode.active, onClick = { showLibrary = true }) { Text("Originals library") }
     }
-    PreviewGradeControls(grade)
-    TextButton(enabled = !CameraMode.active, onClick = { showLibrary = true }) { Text("Originals library") }
   }
   if (showLibrary) {
     OriginalsGallery(
