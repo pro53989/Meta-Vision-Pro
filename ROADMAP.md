@@ -21,7 +21,7 @@ Camera checkpoint 1c3f7ee includes opt-in phone audio, whistle triggers, thermal
 
 ## Hands-free and app controls
 
-The camera branch now supports explicitly armed camera and microphone standby, offline one-whistle video and two-whistle photo commands, a mic-only test, Android input selection, notification controls, haptics and a time limit. Test sustained locked-screen behavior, noise rejection, interruptions and Bluetooth recovery. Camera consent, notification and glasses indicators remain mandatory. An armed session can wait and reconnect across a case cycle. It starts a new take after a disconnect and requires a visible app to arm again after the session ends.
+The camera branch now supports explicitly armed camera and microphone standby, offline one-whistle video and two-whistle photo commands, a mic-only test, Android input selection, notification controls, haptics and a time limit. Test sustained locked-screen behavior, noise rejection, interruptions and Bluetooth recovery. Camera consent, notification and glasses indicators remain mandatory. An armed session can wait for the glasses to return and rebuild the pre-record cache from the new stream. It requires a visible app to arm again after the session ends. An active DAT stream pause is respected until the glasses resume it. Compatible Android HID remotes can open preview from the camera screen.
 
 Settings includes app-wide themes, density, accents, type scale, shortcut visibility, library order, assistant controls and diagnostics. Manage storage reports local media usage and protects workspace files and unfinished captures. Test Trash, restoration and permanent deletion with disposable fixtures only.
 
@@ -76,6 +76,9 @@ Studio Finish retains resolution and source color. Studio 4K extends the long ed
 For heavily compressed SDR video, the camera branch offers Topaz Proteus, SeedVR2, and a two-pass Topaz to SeedVR2 preset. The two-pass workflow uses a 2× ProRes intermediate, temporal SeedVR2 refinement at the intermediate resolution, and a separate 4K export. SeedVR2 uses the official ComfyUI core model and bounded frame groups with overlapping context. Compare facial texture, moving edges and flicker before choosing a restoration preset. Verify pass progress and ETA through AI Workspace.
 
 ## 7. Polish
+
+- Originals offers direct gallery import, rotation-aware video details and original/processed playback at a shared position. The PC finishing shortcut considers source color tags and available tools. Topaz Proteus is suggested for tagged Rec.709 SDR, and Studio 4K for HLG.
+- Pre-record keeps up to five minutes within 32 MiB. Eligible phones can opt into up to ten minutes within 64 MiB. Display the actual available time. The buffer requires an active DAT stream, starts at a keyframe and excludes audio.
 
 - Camera branch implements foreground timed HEVC clips, manual splitting, storage and session limits, a photo timer, persistent monitor controls, preview decoder suspension and six programmable HID button slots. See HANDOFF.md for test boundaries.
 - Verify long recording sessions, clip playback continuity, low-memory behavior and paired hardware before release. Evaluate vendor-specific BLE remotes individually.
