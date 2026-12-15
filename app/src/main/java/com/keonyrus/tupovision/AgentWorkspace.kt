@@ -266,6 +266,11 @@ internal fun AgentWorkspaceScreen(context: Context, initialMedia: Uri?, onBack: 
       val sourceName = task?.optString("media").orEmpty()
       val phase = snapshot?.optString("phase").orEmpty()
       Text(if (requestPending) "Request queued for PC" else snapshot?.optString("message") ?: "Waiting for PC transfer")
+      val eta = snapshot?.optLong("eta_seconds", -1) ?: -1
+      if (phase == "processing" && eta > 0) {
+        val time = if (eta >= 60) "${(eta + 59) / 60} min" else "$eta sec"
+        Text("About $time left in this pass", color = Accent)
+      }
       val ready = phase in setOf("ready", "approval", "complete", "error") && !requestPending
       Text("Starting an agent sends instructions and technical metadata to its provider. Media stays on your phone and PC.")
       for ((agent, label) in listOf("codex" to "Codex", "antigravity" to "Antigravity")) {
@@ -298,6 +303,8 @@ internal fun AgentWorkspaceScreen(context: Context, initialMedia: Uri?, onBack: 
             "pro-log" to "Prepare for Resolve",
             "cinema-4k" to "Cinema 4K",
             "topaz-proteus-4k" to "Topaz Proteus · 4K SDR",
+            "seedvr2-4k" to "SeedVR2 · 4K SDR",
+            "topaz-seedvr2-4k" to "Topaz + SeedVR2 · 4K SDR",
             "studio-finish" to "Studio Finish · same resolution",
             "studio-4k" to "Studio 4K · keep source color",
             "studio-sdr" to "Studio SDR · Rec.709",
@@ -322,6 +329,8 @@ internal fun AgentWorkspaceScreen(context: Context, initialMedia: Uri?, onBack: 
             title = { Text(label) },
             text = { Text(when (id) {
               "steady-color" -> "Reduce exposure and color shifts in a separate copy. Best with steady framing. Scene changes can affect the result."
+              "topaz-seedvr2-4k" -> "Clean up compression in Topaz at 2×, then refine at the same size in SeedVR2 before the final 4K export. The PC shows progress for each pass."
+              "seedvr2-4k" -> "Use temporal SeedVR2 restoration before a 4K export. Some textures may be reconstructed."
               "topaz-proteus-4k" -> "Use the installed Topaz Proteus model to clean up and upscale a Rec.709 video. For HLG, choose Studio 4K."
               "studio-4k" -> "Denoise and upscale to a 3840-pixel long edge. Keep the aspect ratio, audio and source dynamic range."
               "studio-sdr" -> "Create a Rec.709 delivery copy. HLG originals are tone-mapped."

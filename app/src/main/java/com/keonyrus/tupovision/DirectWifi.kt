@@ -77,7 +77,7 @@ internal object DirectWifi {
       connection.instanceFollowRedirects = false
       connection.requestMethod = "POST"
       connection.connectTimeout = 10000
-      connection.readTimeout = 900000
+      connection.readTimeout = if (mode.contains("seedvr2")) 3_600_000 else 900_000
       connection.doOutput = true
       connection.setFixedLengthStreamingMode(file.length())
       connection.setRequestProperty("Authorization", "Bearer " + json.getString("token"))
@@ -178,6 +178,8 @@ internal fun WifiAction(file: File) {
       val modes = mutableMapOf("original" to "Back up original")
       if (file.isMovie()) modes.putAll(mapOf(
         "topaz-proteus-4k" to "Topaz Proteus · 4K SDR",
+        "seedvr2-4k" to "SeedVR2 · 4K SDR",
+        "topaz-seedvr2-4k" to "Topaz + SeedVR2 · 4K SDR",
         "studio-finish" to "Studio Finish · same resolution",
         "studio-sdr" to "Studio SDR · Rec.709",
         "cinema-hdr" to "Cinema HDR · HLG source",

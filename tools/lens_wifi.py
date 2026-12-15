@@ -18,12 +18,12 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from media_benchmark import TOPAZ_PRESET, digest, render
+from media_benchmark import SEED_PRESET, TOPAZ_PRESET, TWO_PASS_PRESET, digest, render
 
 PORT = 48716
 ROOT = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "MetaVisionPro" / "wifi"
 MODES = ("original", "steady-color", "auto-light", "low-light-pro", "cinema-hdr",
-         "studio-finish", "studio-4k", "studio-sdr", TOPAZ_PRESET)
+         "studio-finish", "studio-4k", "studio-sdr", TOPAZ_PRESET, SEED_PRESET, TWO_PASS_PRESET)
 ROUTE = re.compile(r"/([a-z0-9-]+)/([a-f0-9]{64})[.](mp4|mov|mkv|webm|jpg|jpeg|png|heic|heif|webp)")
 
 
@@ -116,7 +116,9 @@ class Receiver(http.server.BaseHTTPRequestHandler):
             result = target
             if mode != "original":
                 try:
-                    result = render(target, Path(folder) / "render", mode, False)
+                    result = render(target, Path(folder) / "render", mode, False,
+                                    lambda message, eta: print(
+                                        message + (f" · ~{eta}s in this pass" if eta else ""), flush=True))
                 except Exception:
                     self.send_error(422, "Original saved. Render failed. Check source color tags and GPU.")
                     return

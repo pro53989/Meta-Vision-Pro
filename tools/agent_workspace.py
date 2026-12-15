@@ -17,7 +17,8 @@ import threading
 from phone_link import PhoneLink
 from datetime import datetime, timezone
 
-from media_benchmark import PRESETS, TOPAZ_PRESET, digest, local_topaz, probe, render
+from media_benchmark import PRESETS, SEED_PRESET, TOPAZ_PRESET, TWO_PASS_PRESET, digest, local_topaz, probe, render
+import seedvr2_local
 
 PACKAGE = "com.keonyrus.tupovision"
 PHONE_ROOT = "files/agent_jobs"
@@ -127,7 +128,12 @@ def detect() -> dict[str, object]:
             except (ValueError, OSError, subprocess.TimeoutExpired):
                 state["reason"] = "Authentication or sandbox probe unavailable"
         agents[label] = state
-    presets = tuple(preset for preset in PRESETS if preset != TOPAZ_PRESET or local_topaz())
+    supported = set(PRESETS)
+    if not local_topaz():
+        supported.difference_update((TOPAZ_PRESET, TWO_PASS_PRESET))
+    if not seedvr2_local.available():
+        supported.difference_update((SEED_PRESET, TWO_PASS_PRESET))
+    presets = tuple(preset for preset in PRESETS if preset in supported)
     return {"agents": agents, "tools": {name: bool(path) for name, path in tool_paths().items()}, "presets": presets}
 
 
@@ -343,7 +349,15 @@ def requests(job: Path, source: Path, phone: Phone) -> None:
                 if digest(source) != checksum:
                     raise ValueError("Original changed; processing stopped")
                 status(job, phone, "processing", f"Running approved {preset} preset")
-                result = render(source, job / "outputs" / name[:-5], preset, False)
+
+                def progress(message, eta):
+                    try:
+                        status(job, phone, "processing", message, eta_seconds=eta)
+                    except (OSError, subprocess.SubprocessError):
+                        # The local render can finish when the phone goes offline.
+                        print(f"Workspace: {message}", flush=True)
+
+                result = render(source, job / "outputs" / name[:-5], preset, False, progress)
                 if digest(source) != checksum or not RESULT.fullmatch("result" + result.suffix.lower()):
                     raise ValueError("Original verification or result format failed")
                 result_name = "result" + result.suffix.lower()

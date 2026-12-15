@@ -11,6 +11,11 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
+from fractions import Fraction
+
+import seedvr2_local
 
 PACKAGE = "com.keonyrus.tupovision"
 MEDIA_NAME = re.compile(r"[0-9]+-[0-9a-f-]+\.(?:heic|jpg|png|webp|mp4|mov|mkv|webm)")
@@ -102,9 +107,11 @@ def enhance(source: Path, directory: Path) -> None:
 
 
 TOPAZ_PRESET = "topaz-proteus-4k"
+SEED_PRESET = "seedvr2-4k"
+TWO_PASS_PRESET = "topaz-seedvr2-4k"
 STUDIO_PRESETS = ("studio-finish", "studio-4k", "studio-sdr")
 PRESETS = ("original", "steady-color", "auto-light", "low-light-pro", "cinema-hdr",
-           "pro-log", "cinema-4k", *STUDIO_PRESETS, TOPAZ_PRESET)
+           "pro-log", "cinema-4k", *STUDIO_PRESETS, TOPAZ_PRESET, SEED_PRESET, TWO_PASS_PRESET)
 
 
 def audio_stream_hashes(path: Path) -> bytes:
@@ -129,7 +136,38 @@ def local_topaz() -> tuple[Path, Path] | None:
     return executable, models
 
 
-def render_topaz(source: Path, directory: Path, original: dict, preview: bool) -> Path:
+def ignore_progress(message, eta):
+    pass
+
+
+def ffmpeg_progress(command, env, cwd, frames, progress):
+    start = time.monotonic()
+    previous = start - 3
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
+        command, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=errors, text=True,
+    ) as process:
+        deadline = threading.Timer(1800, process.kill)
+        deadline.start()
+        try:
+            assert process.stdout
+            for line in process.stdout:
+                key, _, value = line.strip().partition("=")
+                now = time.monotonic()
+                if key == "frame" and value.strip().isdigit() and now - previous >= 2:
+                    done = int(value)
+                    if frames > 0 and done >= min(frames, 10):
+                        eta = round((now - start) * max(0, frames - done) / done)
+                        progress(f"Topaz Proteus · {done} of {frames} frames", eta)
+                    previous = now
+            if process.wait():
+                errors.seek(0)
+                raise ValueError("Topaz could not complete the render. " + errors.read(700).decode(errors="replace"))
+        finally:
+            deadline.cancel()
+
+
+def render_topaz(source: Path, directory: Path, original: dict, preview: bool,
+                 progress=ignore_progress, intermediate=False) -> Path:
     installation = local_topaz()
     if installation is None:
         raise ValueError("Topaz Video AI with cached Proteus models is required")
@@ -138,42 +176,113 @@ def render_topaz(source: Path, directory: Path, original: dict, preview: bool) -
     tags = tuple(video[key] for key in ("color_primaries", "color_transfer", "color_space", "color_range"))
     if tags != ("bt709", "bt709", "bt709", "tv"):
         raise ValueError("Topaz Proteus 4K requires limited-range Rec.709 SDR. Use Studio 4K for HLG.")
-    factor = 3840 / max(video["width"], video["height"])
+    factor = min(2.0, 3840 / max(video["width"], video["height"])) if intermediate else 3840 / max(video["width"], video["height"])
     width = round(video["width"] * factor / 2) * 2
     height = round(video["height"] * factor / 2) * 2
     directory.mkdir(parents=True, exist_ok=True)
     suffix = "-preview" if preview else ""
-    target = directory / f"{source.stem}-{TOPAZ_PRESET}{suffix}.mp4"
+    target = directory / ("proteus-intermediate.mov" if intermediate else f"{source.stem}-{TOPAZ_PRESET}{suffix}.mp4")
     if target.exists():
         raise FileExistsError(target)
     environment = dict(os.environ, TVAI_MODEL_DIR=str(models), TVAI_MODEL_DATA_DIR=str(models))
     filters = (f"tvai_up=model=prob-4:scale=0:w={width}:h={height}:device=0:vram=0.65:download=0"
-               ":estimate=8:compression=0.15:details=0.12:noise=0.05:blend=0.1"
-               f",scale=w={width}:h={height}:flags=lanczos,format=p010le")
+               f":estimate=8:compression={'0.28' if intermediate else '0.15'}"
+               f":details=0.12:noise=0.05:blend=0.1,scale=w={width}:h={height}:flags=lanczos")
+    encode = (["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", "-an"] if intermediate else
+              ["-c:v", "hevc_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", "16", "-b:v", "0",
+               "-profile:v", "main10", "-pix_fmt", "p010le", "-tag:v", "hvc1", "-c:a", "copy"])
+    frames = int(video.get("nb_frames") or 0)
+    progress("Starting Topaz Proteus", None)
     with tempfile.TemporaryDirectory(dir=directory) as temp:
         staged = Path(temp) / target.name
-        subprocess.run([
-            str(executable), "-nostdin", "-v", "error", "-i", str(source),
+        ffmpeg_progress([
+            str(executable), "-nostdin", "-v", "error", "-nostats", "-progress", "pipe:1", "-i", str(source),
             *(["-t", "8"] if preview else []),
-            "-map", "0:v:0", "-map", "0:a?", "-vf", filters, "-fps_mode", "passthrough",
-            "-c:v", "hevc_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", "16", "-b:v", "0",
-            "-profile:v", "main10", "-tag:v", "hvc1", "-colorspace", "bt709",
-            "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
-            "-c:a", "copy", "-movflags", "+faststart", str(staged),
-        ], check=True, env=environment, cwd=executable.parent, timeout=900)
+            "-map", "0:v:0", "-map", "0:a?", "-vf", filters, "-fps_mode", "passthrough", *encode,
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+            "-movflags", "+faststart", str(staged),
+        ], environment, executable.parent, frames, progress)
         report = probe(staged)
         encoded = report["video"]
-        if (encoded["width"], encoded["height"], encoded["profile"]) != (width, height, "Main 10"):
+        if (encoded["width"], encoded["height"], encoded["profile"]) != (width, height, "HQ" if intermediate else "Main 10"):
             raise ValueError("Unexpected Topaz export dimensions or bit depth")
         if tuple(encoded[key] for key in ("color_primaries", "color_transfer", "color_space", "color_range")) != tags:
             raise ValueError("Topaz output color tags changed")
-        if digest(source) != original["sha256"] or report["audio"] != original["audio"]:
+        if digest(source) != original["sha256"] or (not intermediate and report["audio"] != original["audio"]):
             raise ValueError("Original or audio verification failed")
         if not preview:
             if video["nb_frames"] and encoded["nb_frames"] != video["nb_frames"]:
                 raise ValueError("Topaz output frame count changed")
-            if original["audio"] and audio_stream_hashes(source) != audio_stream_hashes(staged):
+            if not intermediate and original["audio"] and audio_stream_hashes(source) != audio_stream_hashes(staged):
                 raise ValueError("Topaz output audio payload changed")
+        staged.rename(target)
+    return target
+
+
+def render_seedvr2(source: Path, directory: Path, original: dict, preset: str, preview: bool, progress):
+    if not seedvr2_local.available():
+        raise ValueError("Start the local ComfyUI server with the built-in SeedVR2 3B and VAE installed")
+    video = original["video"]
+    tags = ("bt709", "bt709", "bt709", "tv")
+    if tuple(video[key] for key in ("color_primaries", "color_transfer", "color_space", "color_range")) != tags:
+        raise ValueError("SeedVR2 presets require tagged Rec.709 SDR. Use Studio 4K for HLG.")
+    rate = Fraction(video["avg_frame_rate"])
+    frames = int(video.get("nb_frames") or 0)
+    if rate <= 0 or frames <= 0:
+        raise ValueError("The clip must have a known frame count and rate")
+    if preview:
+        frames = min(frames, round(float(rate) * 8))
+    directory.mkdir(parents=True, exist_ok=True)
+    suffix = "-preview" if preview else ""
+    target = directory / f"{source.stem}-{preset}{suffix}.mp4"
+    if target.exists():
+        raise FileExistsError(target)
+    width, height = video["width"], video["height"]
+    factor = 3840 / max(width, height)
+    out_width, out_height = round(width * factor / 2) * 2, round(height * factor / 2) * 2
+    with tempfile.TemporaryDirectory(dir=directory) as temp:
+        root = Path(temp)
+        if preset == TWO_PASS_PRESET:
+            working = render_topaz(source, root, original, preview, progress, intermediate=True)
+            clean = probe(working)["video"]
+            seed_size = (clean["width"], clean["height"])
+            if preview:
+                frames = min(frames, int(clean["nb_frames"]))
+        else:
+            working = source
+            scale = min(2.0, 1080 / min(width, height))
+            seed_size = (round(width * scale / 2) * 2, round(height * scale / 2) * 2)
+        processed = root / "seedvr2-lossless.mkv"
+        progress("SeedVR2 · estimating after first batch", None)
+        seedvr2_local.run(working, processed, seed_size, float(rate), frames, progress)
+        progress("Encoding final 4K copy", None)
+        staged = root / "final.mp4"
+        command = [
+            "ffmpeg", "-nostdin", "-v", "error", "-i", str(processed), "-i", str(source),
+            "-map", "0:v:0", "-map", "1:a?", "-vf",
+            f"scale={out_width}:{out_height}:flags=lanczos,format=p010le",
+            "-c:v", "hevc_nvenc", "-preset", "p6", "-tune", "hq", "-cq", "16", "-b:v", "0",
+            "-profile:v", "main10", "-tag:v", "hvc1", "-colorspace", "bt709", "-color_primaries", "bt709",
+            "-color_trc", "bt709", "-color_range", "tv", "-c:a", "copy", "-movflags", "+faststart",
+        ]
+        if preview:
+            command.extend(["-t", str(float(Fraction(frames) / rate))])
+        subprocess.run([*command, str(staged)], check=True)
+        report = probe(staged)
+        encoded = report["video"]
+        if int(encoded["nb_frames"]) != frames or (encoded["width"], encoded["height"]) != (out_width, out_height):
+            raise ValueError("SeedVR2 frame count or final dimensions did not match")
+        if encoded["profile"] != "Main 10" or tuple(
+                encoded[key] for key in ("color_primaries", "color_transfer", "color_space", "color_range")) != tags:
+            raise ValueError("SeedVR2 output color or bit depth did not match")
+        if abs(float(encoded["duration"]) - float(Fraction(frames) / rate)) > 1.5 / float(rate):
+            raise ValueError("SeedVR2 output duration changed")
+        if not preview:
+            if original["audio"] != report["audio"] or (original["audio"] and
+                    audio_stream_hashes(source) != audio_stream_hashes(staged)):
+                raise ValueError("The original audio payload changed")
+        if digest(source) != original["sha256"]:
+            raise ValueError("Original checksum changed")
         staged.rename(target)
     return target
 
@@ -243,13 +352,15 @@ def steady_commands(source: Path, script: Path, preview: bool) -> None:
             raise ValueError("No usable color measurements")
 
 
-def render(source: Path, directory: Path, preset: str, preview: bool) -> Path:
+def render(source: Path, directory: Path, preset: str, preview: bool, progress=ignore_progress) -> Path:
     source, directory = source.resolve(), directory.resolve()
     if preset == "original":
         return preserve(source, directory)
     original = probe(source)
     if preset == TOPAZ_PRESET:
-        return render_topaz(source, directory, original, preview)
+        return render_topaz(source, directory, original, preview, progress)
+    if preset in (SEED_PRESET, TWO_PASS_PRESET):
+        return render_seedvr2(source, directory, original, preset, preview, progress)
     video = original["video"]
     assert isinstance(video, dict)
     signal = tuple(video[key] for key in ("color_primaries", "color_transfer", "color_space", "color_range"))
