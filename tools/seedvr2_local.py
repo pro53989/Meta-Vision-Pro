@@ -70,7 +70,7 @@ def workflow(source, dimensions, rate, begin, count, prefix):
                      color_correction_method="lab")
     node(13, "VHS_VideoCombine", images=corrected, frame_rate=rate, loop_count=0,
          filename_prefix=prefix, format="video/ffv1-mkv", pingpong=False, save_output=False,
-         pix_fmt="yuv420p10le", save_metadata=False)
+         pix_fmt="rgba64le", save_metadata=False)
     return graph
 
 
@@ -121,7 +121,7 @@ def run(source, target, dimensions, rate, frames, progress):
             subprocess.run([
                 "ffmpeg", "-nostdin", "-v", "error", "-i", str(lossless), "-an",
                 "-vf", f"trim=start_frame={offset}:end_frame={offset + count},setpts=PTS-STARTPTS",
-                "-c:v", "ffv1", "-pix_fmt", "yuv420p10le", str(trimmed),
+                "-c:v", "ffv1", "-pix_fmt", "rgba64le", str(trimmed),
             ], check=True)
             parts.append(trimmed.name)
             lossless.unlink()

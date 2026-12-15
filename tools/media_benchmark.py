@@ -146,15 +146,30 @@ def ffmpeg_progress(command, env, cwd, frames, progress):
     with tempfile.TemporaryFile() as errors, subprocess.Popen(
         command, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=errors, text=True,
     ) as process:
-        deadline = threading.Timer(1800, process.kill)
-        deadline.start()
+        last_advance = start
+        highest_frame = -1
+        finished = threading.Event()
+
+        def stop_stalled_render():
+            while not finished.wait(30):
+                if time.monotonic() - last_advance >= 1800:
+                    process.kill()
+                    return
+
+        watchdog = threading.Thread(target=stop_stalled_render, daemon=True)
+        watchdog.start()
         try:
             assert process.stdout
             for line in process.stdout:
                 key, _, value = line.strip().partition("=")
                 now = time.monotonic()
-                if key == "frame" and value.strip().isdigit() and now - previous >= 2:
-                    done = int(value)
+                if key != "frame" or not value.strip().isdigit():
+                    continue
+                done = int(value)
+                if done > highest_frame:
+                    last_advance = now
+                    highest_frame = done
+                if now - previous >= 2:
                     if frames > 0 and done >= min(frames, 10):
                         eta = round((now - start) * max(0, frames - done) / done)
                         progress(f"Topaz Proteus · {done} of {frames} frames", eta)
@@ -163,7 +178,8 @@ def ffmpeg_progress(command, env, cwd, frames, progress):
                 errors.seek(0)
                 raise ValueError("Topaz could not complete the render. " + errors.read(700).decode(errors="replace"))
         finally:
-            deadline.cancel()
+            finished.set()
+            watchdog.join()
 
 
 def render_topaz(source: Path, directory: Path, original: dict, preview: bool,
@@ -260,7 +276,8 @@ def render_seedvr2(source: Path, directory: Path, original: dict, preset: str, p
         command = [
             "ffmpeg", "-nostdin", "-v", "error", "-i", str(processed), "-i", str(source),
             "-map", "0:v:0", "-map", "1:a?", "-vf",
-            f"scale={out_width}:{out_height}:flags=lanczos,format=p010le",
+            f"scale={out_width}:{out_height}:flags=lanczos:in_range=pc:out_range=tv:out_color_matrix=bt709,"
+            "format=p010le,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=limited",
             "-c:v", "hevc_nvenc", "-preset", "p6", "-tune", "hq", "-cq", "16", "-b:v", "0",
             "-profile:v", "main10", "-tag:v", "hvc1", "-colorspace", "bt709", "-color_primaries", "bt709",
             "-color_trc", "bt709", "-color_range", "tv", "-c:a", "copy", "-movflags", "+faststart",
