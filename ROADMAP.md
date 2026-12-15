@@ -9,6 +9,21 @@
 5. Compare repeat captures on native Meta, DAT 1.0.1 and the separate DAT 1.1.1 worktree. Request HIGH/30 on DAT and record actual dimensions, FPS, bitrate, dropped frames, audio and color metadata. Keep firmware and rollback checkpoints fixed.
 6. Add and validate foreground ring full-photo capture, gallery playback and secure wireless transfer. Retain standard consent and camera indicators.
 
+## Highest-impact follow-up work
+
+The camera branch includes Originals browsing, favorites, batch import, gallery copy, share, direct Workspace selection, an in-app recording exit guard and verified PC return transfers. See HANDOFF.md for checks still needed. Remaining priorities in order:
+
+1. Verify sustained capture on hardware. Test segment playback, dropped frames, thermal load, storage stops, interrupted-file recovery and remote latency.
+2. Offer optional synchronized audio with explicit microphone permission, an input meter, mute, drift checks and fallback to video-only. Keep HEVC video unchanged.
+3. Simplify native HLG acquisition with Android share-to-import, duplicate detection, batch queues and original metadata checks. Use the physical shutter unless an official API exposes native recording.
+4. Add resumable transfers, progress, cancellation, retry and verified backup status. Investigate an authenticated local Wi-Fi bridge that needs no developer debugging.
+5. Add recording bookmarks, highlight extraction, burst and interval photos, custom capture profiles and ring feedback. Explore a bounded pre-record buffer only during an explicitly active, indicated preview.
+6. Add a battery and storage time estimate, connection diagnostics and a clear indication when the stream stalls. Explore user-controlled preview recovery after short interruptions.
+7. Improve monitoring with histogram, focus peaking, preview zoom and LUT comparison. Benchmark memory and power for each overlay.
+8. Validate matched low-light, motion and HDR processing with synchronized comparisons. Verify color tags and audio after every export.
+9. Add opt-in AI memory, model fallback, usage and budget controls. Preserve local-only workflows.
+10. Evaluate background recording, locked-screen remote access and proprietary BLE devices only where Android and the glasses SDK permit them. Preserve privacy indicators.
+
 ## 1. Foundation
 
 - Inspect the connected phone with ADB and provision missing Android tools.
