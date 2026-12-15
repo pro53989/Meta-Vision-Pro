@@ -32,10 +32,10 @@ class RecordingService : Service() {
     val detail = when {
       CameraMode.pausedForMeta -> "Use the glasses capture button, then resume Vanta"
       CameraMode.streamPaused -> "Tap the right temple again to resume this session"
-      CameraMode.handsMicOnly && recording -> "Whistle once to save and turn off the camera"
+      CameraMode.handsMicOnly && recording -> "Whistle once or twice to save and turn off the camera"
       CameraMode.micStandbyReady -> "Camera off · whistle once to start video"
       CameraMode.handsMicOnly -> CameraMode.status
-      CameraMode.handsReady -> CameraMode.bufferLine.ifEmpty { "1 whistle video · 2 photo" }
+      CameraMode.handsReady -> CameraMode.bufferLine.ifEmpty { "1 whistle video · 2 camera off" }
       hands -> "Armed · watching the glasses connection"
       CameraMode.micActive -> "Microphone active · Tap to return"
       else -> "Video only · Tap to return"

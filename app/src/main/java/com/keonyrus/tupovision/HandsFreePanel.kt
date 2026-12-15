@@ -53,7 +53,7 @@ internal fun HandsFreePanel(options: CameraOptions, request: suspend (Permission
         trigger = {
           detected++
           info = when (it) {
-            WhistleCommand.DOUBLE -> if (options.enabled("handsMicOnly")) "Double · no action" else "Double · photo"
+            WhistleCommand.DOUBLE -> "Double · camera off"
             else -> "Single · video"
           }
         },
@@ -104,7 +104,7 @@ internal fun HandsFreePanel(options: CameraOptions, request: suspend (Permission
           androidx.compose.foundation.lazy.LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
               Text("1 whistle   Start or stop video", color = Accent)
-              if (!options.enabled("handsMicOnly")) Text("2 whistles   Take one photo", color = Accent)
+              Text("2 whistles   Save clip and turn camera off", color = Accent)
             }
             if (test) {
               item {
@@ -124,10 +124,10 @@ internal fun HandsFreePanel(options: CameraOptions, request: suspend (Permission
                       "Keeps the mic listening in the background until you end the session or remove Vanta from Recents.",
                       options.autoMicStandby) { options.set("handsAutoStandby", if (it) 1 else 0) }
                 }
-                item { Text("Wait for video to start after your first whistle. Whistle again to save the clip and turn the camera off. Videos use silent capture and begin with the first available frame.") }
+                item { Text("Wait for video to start after your first whistle. Whistle once or twice to save the clip and turn the camera off. Videos use silent capture and begin with the first available frame.") }
               } else {
                 item { Text("Arm once for this session. With reconnect enabled, Vanta waits for the glasses to return. While ready, the camera and mic are active even with the screen off. End the session from the notification.") }
-                item { Text("A right-temple tap can pause or resume an open glasses stream. Press Vanta Record or whistle once to save the buffered footage.") }
+                item { Text("A right-temple tap can pause or resume an open glasses stream. Press Vanta Record or whistle once to save the buffered footage. Two whistles switch this session to mic-only standby.") }
                 if (!options.enabled("sound")) item { PreRecordChoice(options) }
                 item {
                   OptionSwitch("Reconnect while armed", "Wait for the linked glasses to return after a disconnect.",

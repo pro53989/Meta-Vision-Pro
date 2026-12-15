@@ -182,7 +182,7 @@ internal fun CameraSettings(options: CameraOptions, ring: RingControls, grade: P
           }
           if (enabled("sound")) pick("sync", "Audio delay", "Positive values delay audio relative to arriving video.", listOf(-300,-200,-100,0,100,200,300,500)) { "$it ms" }
           val modes = listOf("Off", "Test only", "Video only", "Photo / stop video", "One video · two photo")
-          Choice("Preview whistles", "Applies to regular preview. Hands-free always uses one for video and two for a photo.",
+          Choice("Preview whistles", "Applies to regular preview. Hands-free uses one for video and two to turn off the camera.",
               modes[value("whistle")], modes) { gated("whistle", it, android.Manifest.permission.RECORD_AUDIO) }
           run {
             val levels = listOf(1500,850,400)

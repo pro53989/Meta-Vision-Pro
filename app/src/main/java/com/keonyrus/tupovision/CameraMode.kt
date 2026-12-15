@@ -203,7 +203,11 @@ internal object CameraMode {
         },
         meter = { if (!hidden) micLevel = it },
         trigger = {
-          if (it == WhistleCommand.SINGLE) handsAction("video")
+          when (it) {
+            WhistleCommand.SINGLE -> handsAction("video")
+            WhistleCommand.DOUBLE -> turnCameraOffFromWhistle()
+            WhistleCommand.NONE -> Unit
+          }
         },
         packet = { _, _ -> },
         error = {
@@ -237,6 +241,16 @@ internal object CameraMode {
     lastConnectAttempt = 0L
     reconnectAttempts = 0
     status = if (handsMicOnly) "Opening standby microphone" else "Waiting for linked glasses"
+    RecordingService.refresh()
+  }
+
+  private fun turnCameraOffFromWhistle() {
+    if (!handsFree || !active || pausedForMeta || !RecordingService.active) return
+    // Keep the listener if it is already in mic-only mode. Release any recording audio encoder.
+    val keepMic = handsMicOnly
+    handsMicOnly = true
+    closeCamera("Camera off · whistle once to record", keepMic = keepMic)
+    feedback(3)
     RecordingService.refresh()
   }
 
@@ -328,7 +342,9 @@ internal object CameraMode {
             2 -> toggleRecording(app)
             3 -> if (recording) toggleRecording(app) else photo(app)
             4 -> if (!handsFree || handsReady) {
-              if (double) photo(app, single = true) else toggleRecording(app)
+              if (double) {
+                if (handsFree) turnCameraOffFromWhistle() else photo(app, single = true)
+              } else toggleRecording(app)
             }
           }
         }
@@ -656,7 +672,7 @@ internal object CameraMode {
             }
             micLabel = "Whistle once to stop"
           } else {
-            micLabel = "Ready · one for video, two for photo"
+            micLabel = "Ready · one for video, two for camera off"
             RecordingService.refresh()
             feedback(1)
           }
