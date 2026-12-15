@@ -1,5 +1,6 @@
 package com.keonyrus.tupovision
 
+import android.app.ActivityManager
 import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
@@ -40,7 +41,11 @@ internal class CameraOptions(context: Context) {
     edit.apply()
     return true
   }
-  val preRecordSeconds get() = value("buffer").coerceIn(0,300)
+  private val extendedBuffer = context.getSystemService(ActivityManager::class.java).let {
+    it != null && !it.isLowRamDevice && it.memoryClass >= 192
+  }
+  val maxPreRecordSeconds get() = if (extendedBuffer) PRE_RECORD_EXTENDED_SECONDS else PRE_RECORD_STANDARD_SECONDS
+  val preRecordSeconds get() = value("buffer").coerceIn(0, maxPreRecordSeconds)
   val quality get() = VideoQuality.entries.getOrNull(value("quality", VideoQuality.HIGH.ordinal)) ?: VideoQuality.HIGH
   val fps get() = value("fps", 30)
   fun maxVideoQuality() {
@@ -230,12 +235,15 @@ internal fun CameraSettings(options: CameraOptions, ring: RingControls, grade: P
 
 @Composable
 internal fun PreRecordChoice(options: CameraOptions) {
-  val choices = listOf(0, 5, 10, 15, 30, 60, 120, 180, 300)
+  val choices = listOf(0, 5, 10, 15, 30, 60, 120, 180, PRE_RECORD_STANDARD_SECONDS, PRE_RECORD_EXTENDED_SECONDS)
+      .filter { it <= options.maxPreRecordSeconds }
   fun label(seconds: Int) = when {
     seconds == 0 -> "Off"
     seconds < 60 -> "$seconds sec"
     else -> "${seconds / 60} min"
   }
-  Choice("Pre-record", "REC includes recent silent DAT footage from the active camera. Up to 32 MiB in memory, starting at a keyframe.",
+  val budget = if (options.maxPreRecordSeconds > PRE_RECORD_STANDARD_SECONDS)
+    "32 MiB up to 5 min. The 10 min option uses up to 64 MiB." else "Up to 32 MiB in memory."
+  Choice("Pre-record", "Keeps recent silent stream footage while the camera is active. $budget Actual time depends on bitrate.",
       label(options.preRecordSeconds), choices.map(::label)) { options.set("buffer", choices[it]) }
 }

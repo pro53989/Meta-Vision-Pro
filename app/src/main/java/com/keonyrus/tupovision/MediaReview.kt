@@ -79,6 +79,9 @@ internal fun Thumbnail(file: File) {
 @Composable
 internal fun OriginalsGallery(
     files: List<File>?,
+    importStatus: String,
+    importing: Boolean,
+    onImport: () -> Unit,
     onClose: () -> Unit,
     onProcess: (android.net.Uri) -> Unit,
     onExport: (File) -> Unit,
@@ -119,6 +122,8 @@ internal fun OriginalsGallery(
             Text("Originals · ${visible.size}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             TextButton(onClick = onClose) { Text("Close") }
           }
+          TextButton(enabled = !importing, onClick = onImport) { Text("Import from gallery") }
+          if (importStatus.isNotBlank()) Text(importStatus, style = MaterialTheme.typography.bodySmall)
           Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf("All", "Photo", "Video", "★").forEach { label ->
               FilterChip(filter == label, { filter = label }, label = { Text(label) })
@@ -209,6 +214,13 @@ internal fun MediaReview(
 ) {
   var showResult by remember(original, result) { mutableStateOf(result != null) }
   val displayed = if (showResult) result ?: original else original
+  var position by remember(original, result) { mutableStateOf(0) }
+  var player by remember(original, result) { mutableStateOf<VideoView?>(null) }
+  fun select(processed: Boolean) {
+    if (showResult == processed) return
+    position = player?.currentPosition ?: position
+    showResult = processed
+  }
   Dialog(onDismissRequest = onClose) {
     Surface(shape = MaterialTheme.shapes.large) {
       Column(
@@ -218,12 +230,12 @@ internal fun MediaReview(
         Text(title, style = MaterialTheme.typography.titleLarge)
         if (result != null) {
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(enabled = showResult, onClick = { showResult = false }) { Text("Original") }
-            TextButton(enabled = !showResult, onClick = { showResult = true }) { Text("Result") }
+            FilterChip(selected = !showResult, onClick = { select(false) }, label = { Text("Original") })
+            FilterChip(selected = showResult, onClick = { select(true) }, label = { Text("Processed") })
           }
         }
         key(displayed) {
-          LocalMediaPreview(displayed)
+          LocalMediaPreview(displayed, position, { player = it }, { if (player === it) player = null })
           val details by produceState("", displayed) {
             value = withContext(Dispatchers.IO) { runCatching { displayed.mediaDetails() }.getOrDefault("") }
           }
@@ -242,7 +254,12 @@ internal fun MediaReview(
 }
 
 @Composable
-private fun LocalMediaPreview(file: File) {
+private fun LocalMediaPreview(
+    file: File,
+    startAt: Int,
+    onPlayer: (VideoView) -> Unit,
+    onRelease: (VideoView) -> Unit,
+) {
   val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT))
   if (mime?.startsWith("video/") == true) {
     var failed by remember { mutableStateOf(false) }
@@ -260,12 +277,18 @@ private fun LocalMediaPreview(file: File) {
               VideoView(context).apply {
                 setMediaController(MediaController(context))
                 setOnErrorListener { _, _, _ -> failed = true; true }
-                setOnPreparedListener { seekTo(1) }
+                setOnPreparedListener { ready ->
+                  if (startAt <= 0) seekTo(1)
+                  else ready.seekTo(startAt.coerceAtMost((duration - 1).coerceAtLeast(1)).toLong(),
+                      android.media.MediaPlayer.SEEK_CLOSEST)
+                }
                 setVideoPath(file.absolutePath)
                 player = this
+                onPlayer(this)
               }
             },
             onRelease = { view ->
+              onRelease(view)
               view.setOnErrorListener(null)
               view.setMediaController(null)
               view.stopPlayback()

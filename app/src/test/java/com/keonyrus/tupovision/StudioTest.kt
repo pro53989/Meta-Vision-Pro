@@ -57,4 +57,31 @@ class StudioTest {
     assertEquals(0L,buffer.durationUs)
     assertEquals(0,buffer.size)
   }
+
+  @Test fun extendedCacheRetainsTenMinutesAndKeepsTheStandardBudget() {
+    val payload = ByteArray(3125)
+    val buffer = RollingFrames(PRE_RECORD_EXTENDED_BYTES)
+    repeat(30 * 615) { frame ->
+      buffer.add(BufferedFrame(payload, frame * 1_000_000L / 30, frame % 30 == 0, 720, 1280),
+          PRE_RECORD_EXTENDED_SECONDS, PRE_RECORD_EXTENDED_BYTES)
+    }
+    assertTrue(buffer.frames.first().key)
+    assertTrue(buffer.durationUs in 599_000_000..600_000_000)
+    assertTrue(buffer.size in PRE_RECORD_MAX_BYTES..PRE_RECORD_EXTENDED_BYTES)
+    buffer.add(BufferedFrame(payload, 615_000_000, true, 720, 1280),
+        PRE_RECORD_STANDARD_SECONDS, PRE_RECORD_MAX_BYTES)
+    assertTrue(buffer.frames.first().key)
+    assertTrue(buffer.durationUs <= 300_000_000)
+    assertTrue(buffer.size <= PRE_RECORD_MAX_BYTES)
+  }
+
+  @Test fun finishingRecommendationFollowsTheOriginalSignalAndInstalledTools() {
+    val supported = setOf("topaz-proteus-4k", "studio-4k", "topaz-seedvr2-4k", "cinema-hdr")
+    assertEquals(PcFinishing.topaz, PcFinishing.recommended(VideoSignal.REC709, supported))
+    assertEquals(PcFinishing.studio, PcFinishing.recommended(VideoSignal.REC709, setOf("studio-4k")))
+    assertEquals(PcFinishing.studio, PcFinishing.recommended(VideoSignal.HLG, supported))
+    assertEquals(listOf("studio-4k", "cinema-hdr"), PcFinishing.choices(VideoSignal.HLG, supported).map { it.id })
+    assertEquals(PcFinishing.studio, PcFinishing.recommended(VideoSignal.UNKNOWN, supported))
+    assertNull(PcFinishing.recommended(VideoSignal.OTHER_HDR, supported))
+  }
 }

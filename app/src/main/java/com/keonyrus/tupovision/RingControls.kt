@@ -15,6 +15,7 @@ import kotlinx.coroutines.*
 internal enum class RingAction(val label: String) {
   PHOTO("Photo"), VIDEO("Toggle recording"), GEMINI("Gemini"), FULL_PHOTO("Full photo · idle"),
   START("Start recording"), STOP("Stop recording"), MARK("Bookmark"), SPLIT("New clip"), CANCEL("Cancel timer"), CLOSE("Close preview"), NONE("Off"),
+  OPEN("Open preview"),
 }
 
 internal class RingControls(private val context: MainActivity) {
@@ -149,6 +150,7 @@ internal class RingControls(private val context: MainActivity) {
       RingAction.SPLIT -> CameraMode.splitClip()
       RingAction.CANCEL -> CameraMode.cancelTimer()
       RingAction.CLOSE -> CameraMode.stop()
+      RingAction.OPEN -> context.previewFromRing()
       RingAction.GEMINI -> if (!CameraMode.recording) context.startGeminiFromRing()
       RingAction.FULL_PHOTO -> context.fullPhotoFromRing()
       RingAction.NONE -> Unit
@@ -168,7 +170,7 @@ internal fun RingSettings(ring: RingControls) {
     ring.cancel()
     options.set("testRemote", if (it) 1 else 0)
   }
-  Text("Open preview for photos and video. Full photo needs idle glasses. Hold is recognized on release. Set Double to Off for immediate single presses.")
+  Text("Assign Open preview to start the stream from the camera screen. Full photo needs idle glasses. Hold triggers on release. Set Double to Off for faster single presses.")
   var index by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
   val labels = ring.slots.mapIndexed { i, slot -> "Button ${i+1} · ${slot.label ?: "Unassigned"}" }
   Choice("Edit", "Save up to six buttons across paired remotes.", labels[index], labels) {

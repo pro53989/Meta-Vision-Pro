@@ -131,7 +131,21 @@ internal fun AgentWorkspaceScreen(context: Context, initialMedia: Uri?, onBack: 
   var exportFile by remember { mutableStateOf<Pair<File, String>?>(null) }
   var reviewOpen by remember(job) { mutableStateOf(false) }
   var presetMenu by remember(job) { mutableStateOf(false) }
-  var presetToApprove by remember(job) { mutableStateOf<Pair<String, String>?>(null) }
+  var presetToApprove by remember(job) { mutableStateOf<PcPreset?>(null) }
+  val availablePresets = capabilities?.optJSONArray("presets")
+  val supported = remember(availablePresets) {
+    (0 until (availablePresets?.length() ?: 0)).mapNotNull { availablePresets?.optString(it) }.toSet()
+  }
+  val selectedSignal by produceState<VideoSignal?>(null, media) {
+    val selected = media
+    value = null
+    if (selected != null) value = withContext(Dispatchers.IO) {
+      runCatching {
+        if (context.contentResolver.getType(selected)?.startsWith("video/") == true)
+          videoSignal(context, selected) else null
+      }.getOrNull()
+    }
+  }
   val scope = rememberCoroutineScope()
   val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { media = it ?: media }
   val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -219,15 +233,14 @@ internal fun AgentWorkspaceScreen(context: Context, initialMedia: Uri?, onBack: 
               .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag()))
         }.onFailure { message = "Speech recognition is unavailable" }
       }) { Text("Dictate instructions") }
-      fun enqueue(preset: String? = null) {
+      fun enqueue(preset: PcPreset? = null) {
         val selected = media ?: return
         pending = true
         message = "Copying gallery original"
-        val task = if (preset == "studio-4k") "Studio 4K finish. Keep the original and source color range. Clean up noise and preserve audio."
-          else instructions
+        val task = preset?.description ?: instructions
         scope.launch {
           try {
-            job = withContext(Dispatchers.IO) { AgentJobs.create(context, selected, task, preset) }
+            job = withContext(Dispatchers.IO) { AgentJobs.create(context, selected, task, preset?.id) }
             media = null
             instructions = ""
             message = ""
@@ -238,13 +251,17 @@ internal fun AgentWorkspaceScreen(context: Context, initialMedia: Uri?, onBack: 
           }
         }
       }
-      if (media?.let { context.contentResolver.getType(it)?.startsWith("video/") } == true) {
-        val studioSupported = capabilities?.optJSONArray("presets")?.toString()?.contains("\"studio-4k\"") == true
-        Button(enabled = !pending && studioSupported, onClick = { enqueue("studio-4k") }) {
-          Text("Finish on PC · 4K")
+      selectedSignal?.let { signal ->
+        val suggested = PcFinishing.recommended(signal, supported)
+        if (suggested != null) {
+          Button(enabled = !pending, onClick = { enqueue(suggested) }) {
+            Text(PcFinishing.action(suggested, signal))
+          }
+        } else if (signal == VideoSignal.OTHER_HDR) {
+          Text("Keep this HDR original for an editor with its color format.", style = MaterialTheme.typography.bodySmall)
+        } else if (!online || availablePresets == null) {
+          Text("Open the updated Vanta Lens Bridge for finishing presets.", style = MaterialTheme.typography.bodySmall)
         }
-        if (!studioSupported) Text("Start the updated Vanta Lens Bridge to use Studio Finish.",
-            style = MaterialTheme.typography.bodySmall)
       }
       OutlinedButton(enabled = media != null && instructions.isNotBlank() && !pending, onClick = { enqueue() }) {
         Text("Queue for PC")
@@ -292,55 +309,35 @@ internal fun AgentWorkspaceScreen(context: Context, initialMedia: Uri?, onBack: 
           send("render", "proposal", proposal.optString("id"))
         }) { Text("Approve ${proposal.optString("preset")}") }
       }
-      val availablePresets = capabilities?.optJSONArray("presets")
-      val video = sourceName.substringAfterLast('.') in setOf("mp4", "mov", "mkv", "webm")
-      if (video && availablePresets != null) {
-        val labels = mapOf(
-            "steady-color" to "Steady Color · exposure + WB",
-            "auto-light" to "Auto Low Light",
-            "low-light-pro" to "Low Light Pro",
-            "cinema-hdr" to "Cinema HDR",
-            "pro-log" to "Prepare for Resolve",
-            "cinema-4k" to "Cinema 4K",
-            "topaz-proteus-4k" to "Topaz Proteus · 4K SDR",
-            "seedvr2-4k" to "SeedVR2 · 4K SDR",
-            "topaz-seedvr2-4k" to "Topaz + SeedVR2 · 4K SDR",
-            "studio-finish" to "Studio Finish · same resolution",
-            "studio-4k" to "Studio 4K · keep source color",
-            "studio-sdr" to "Studio SDR · Rec.709",
-        )
+      val signal by produceState(VideoSignal.UNKNOWN, selected, sourceName) {
+        val source = selected?.let { File(it, sourceName) }
+        value = if (sourceName.startsWith("source.") && source?.isFile == true && source.isMovie())
+          withContext(Dispatchers.IO) { videoSignal(source) } else VideoSignal.UNKNOWN
+      }
+      val isVideo = sourceName.substringAfterLast('.') in setOf("mp4", "mov", "mkv", "webm")
+      val choices = if (isVideo) PcFinishing.choices(signal, supported) else emptyList()
+      if (choices.isNotEmpty()) {
         Box {
           OutlinedButton(enabled = ready, onClick = { presetMenu = true }) { Text("Choose PC preset") }
           DropdownMenu(expanded = presetMenu, onDismissRequest = { presetMenu = false }) {
-            for (index in 0 until availablePresets.length()) {
-              val id = availablePresets.optString(index)
-              val label = labels[id] ?: continue
-              DropdownMenuItem(text = { Text(label) }, onClick = {
+            for (preset in choices) {
+              DropdownMenuItem(text = { Text(preset.label) }, onClick = {
                 presetMenu = false
-                presetToApprove = id to label
+                presetToApprove = preset
               })
             }
           }
         }
       }
-      presetToApprove?.let { (id, label) ->
+      presetToApprove?.let { preset ->
         AlertDialog(
             onDismissRequest = { presetToApprove = null },
-            title = { Text(label) },
-            text = { Text(when (id) {
-              "steady-color" -> "Reduce exposure and color shifts in a separate copy. Best with steady framing. Scene changes can affect the result."
-              "topaz-seedvr2-4k" -> "Clean up compression in Topaz at 2×, then refine at the same size in SeedVR2 before the final 4K export. The PC shows progress for each pass."
-              "seedvr2-4k" -> "Use temporal SeedVR2 restoration before a 4K export. Some textures may be reconstructed."
-              "topaz-proteus-4k" -> "Use the installed Topaz Proteus model to clean up and upscale a Rec.709 video. For HLG, choose Studio 4K."
-              "studio-4k" -> "Denoise and upscale to a 3840-pixel long edge. Keep the aspect ratio, audio and source dynamic range."
-              "studio-sdr" -> "Create a Rec.709 delivery copy. HLG originals are tone-mapped."
-              "auto-light" -> "Measure the opening scene. Dark clips get an SDR low-light copy. Other clips return unchanged."
-              else -> "Run this preset on the PC using a copy of your original?"
-            }) },
+            title = { Text(preset.label) },
+            text = { Text(preset.description) },
             confirmButton = {
               TextButton(enabled = ready, onClick = {
                 presetToApprove = null
-                send("render-preset", "preset", id)
+                send("render-preset", "preset", preset.id)
               }) { Text("Run preset") }
             },
             dismissButton = { TextButton(onClick = { presetToApprove = null }) { Text("Cancel") } },

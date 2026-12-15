@@ -21,12 +21,14 @@ class RecordingService : Service() {
     val title = when {
       recording -> "Recording video"
       CameraMode.pausedForMeta -> "Paused for Meta capture"
+      CameraMode.streamPaused -> "Paused on glasses"
       CameraMode.handsReady -> "Hands-free ready"
       hands -> "Waiting for glasses"
       else -> "Connecting glasses"
     }
     val detail = when {
       CameraMode.pausedForMeta -> "Use the glasses capture button, then resume Vanta"
+      CameraMode.streamPaused -> "Tap the right temple again to resume this session"
       CameraMode.handsReady -> CameraMode.bufferLine.ifEmpty { "1 whistle video · 2 photo" }
       hands -> "Armed · watching the glasses connection"
       CameraMode.micActive -> "Microphone active · Tap to return"

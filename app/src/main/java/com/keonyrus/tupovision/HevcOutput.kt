@@ -19,8 +19,13 @@ internal class HevcOutput {
   private var audioLast = -1L
   var audio = false
   var syncMs = 0
+  private val recent = RollingFrames(PRE_RECORD_EXTENDED_BYTES)
   var preRoll = 0
-  private val recent = RollingFrames()
+    set(value) {
+      if (field != value) recent.clear()
+      field = value
+    }
+  val bufferLimit get() = if (preRoll > PRE_RECORD_STANDARD_SECONDS) PRE_RECORD_EXTENDED_BYTES else PRE_RECORD_MAX_BYTES
   val bufferedMs get() = recent.durationUs / 1000
   val bufferedBytes get() = recent.size
   val positionMs get() = lastUs.coerceAtLeast(0) / 1000
@@ -61,7 +66,7 @@ internal class HevcOutput {
     val key = headers.scan(data, length) ?: return
     if (config) return
     if (destination == null && preRoll > 0 && !audio) {
-      recent.add(BufferedFrame(data.copyOf(length), timeUs, key, width, height), preRoll)
+      recent.add(BufferedFrame(data.copyOf(length), timeUs, key, width, height), preRoll, bufferLimit)
     }
     fun format(): MediaFormat? {
       if (headers.parameters.size != 3 || width <= 0 || height <= 0) return null
@@ -136,6 +141,8 @@ internal class HevcOutput {
     codec.queueInputBuffer(slot, 0, length, timeUs, 0)
     synced = true
   }
+
+  fun clearBuffer() = recent.clear()
 
   fun releaseDecoder() {
     decoder?.let { runCatching { it.release() } }

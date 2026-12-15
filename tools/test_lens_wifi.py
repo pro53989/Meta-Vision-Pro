@@ -6,6 +6,7 @@ import ssl
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 from lens_wifi import pair, server
 
@@ -23,6 +24,16 @@ class ReceiverTests(unittest.TestCase):
                 thread.start()
                 try:
                     context = ssl.create_default_context(cafile=str(root / "public.pem"))
+                    for secret, expected in (("wrong", 403), (config["token"], 200)):
+                        with patch("lens_wifi.available_presets", return_value=("original", "studio-4k")):
+                            client = http.client.HTTPSConnection(*receiver.server_address, context=context, timeout=5)
+                            client.request("GET", "/presets", headers={"Authorization": "Bearer " + secret})
+                            reply = client.getresponse()
+                            self.assertEqual(reply.status, expected)
+                            body = reply.read()
+                            if expected == 200:
+                                self.assertEqual(json.loads(body), {"presets": ["original", "studio-4k"]})
+                            client.close()
                     data = bytes(range(256)) * 2048
                     checksum = hashlib.sha256(data).hexdigest()
                     for secret, content, expected in [

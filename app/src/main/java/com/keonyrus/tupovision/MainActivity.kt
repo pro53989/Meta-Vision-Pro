@@ -109,6 +109,14 @@ class MainActivity : ComponentActivity() {
     super.onPause()
   }
 
+  internal fun previewFromRing() {
+    val state = Engine.state.value
+    if (!state.registered || !state.bluetoothGranted || state.connectionError != null ||
+        CameraMode.active || CameraMode.handsFree) return
+    val options = CameraOptions(this)
+    CameraMode.start(options.quality, options.fps, ::requestWearablesPermission)
+  }
+
   internal fun fullPhotoFromRing() {
     if (!Engine.state.value.registered || CameraMode.active || CameraMode.handsFree) return
     CameraMode.start(com.meta.wearable.dat.camera.types.VideoQuality.HIGH, 15,

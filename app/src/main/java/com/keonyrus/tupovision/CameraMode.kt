@@ -73,6 +73,8 @@ internal object CameraMode {
   private var lastConnectAttempt = 0L
   var pausedForMeta by mutableStateOf(false)
     private set
+  var streamPaused by mutableStateOf(false)
+    private set
   private var everReady = false
   private var reconnectAttempts = 0
   var bufferLine by mutableStateOf("")
@@ -121,7 +123,7 @@ internal object CameraMode {
         }
         if (reason != null) { stop(reason); break }
         val linked = Engine.state.value.hasActiveDevice
-        val cameraTimedOut = lastVideoAt > 0 && now - lastVideoAt > 20_000
+        val cameraTimedOut = !streamPaused && lastVideoAt > 0 && now - lastVideoAt > 20_000
         if (active && !awaitingConsent && (!linked || cameraTimedOut)) {
           interrupted(if (linked) "Glasses stream stalled" else "Glasses disconnected")
         }
@@ -420,6 +422,8 @@ internal object CameraMode {
 
   var importProgress by mutableStateOf("")
     private set
+  var importResult by mutableStateOf("")
+    private set
 
   fun recoverClips() {
     val started = System.currentTimeMillis()
@@ -453,21 +457,28 @@ internal object CameraMode {
     if (importProgress.isNotEmpty()) return
     scope.launch {
       var saved = 0
-      var failure: String? = null
+      var skipped = 0
+      var failures = 0
+      importResult = ""
       try {
         for ((index, uri) in uris.withIndex()) {
           if (tree != null && (NativeMedia.folder(context) != tree || active)) break
           importProgress = "Importing ${index + 1} of ${uris.size}"
           try {
-            if (withContext(Dispatchers.IO) { NativeMedia.import(context, uri) } != null) saved++
+            if (withContext(Dispatchers.IO) { NativeMedia.import(context, uri) } != null) saved++ else skipped++
             ids[uri]?.let { NativeMedia.seen(context, it) }
           } catch (e: CancellationException) {
             throw e
-          } catch (e: Exception) {
-            failure = e.message ?: "Could not read original"
+          } catch (_: Exception) {
+            failures++
           }
         }
-        status = "Imported $saved of ${uris.size} · duplicates skipped" + (failure?.let { " · $it" } ?: "")
+        importResult = listOfNotNull(
+            "Imported $saved",
+            if (skipped > 0) "$skipped already saved" else null,
+            if (failures > 0) "$failures could not be imported" else null,
+        ).joinToString(" · ")
+        status = importResult
       } finally {
         importProgress = ""
         libraryRevision++
@@ -500,10 +511,35 @@ internal object CameraMode {
       var started = false
       video.state.collect { state ->
         streaming = state == StreamState.STREAMING
-        if (streaming) started = true
+        if (streaming) {
+          started = true
+          if (streamPaused) {
+            streamPaused = false
+            lastVideoAt = SystemClock.elapsedRealtime()
+            configureInput()
+            RecordingService.refresh()
+          }
+        }
         if (handsFree && started && !streaming) controlsReady = false
-        if (started && (state == StreamState.CLOSED || state == StreamState.STOPPED)) interrupted("Camera stream ended")
-        else status = state.toString()
+        when {
+          started && state == StreamState.PAUSED -> {
+            streamPaused = true
+            cancelTimer()
+            bufferLine = ""
+            output.clearBuffer()
+            output.releaseDecoder()
+            if (recording) endRecording("Glasses paused the stream")
+            mic.stop()
+            micActive = false
+            inputRoute = ""
+            micLabel = ""
+            micLevel = 0
+            if (!status.startsWith("Glasses paused the stream")) status = "Tap the temple again to resume"
+            RecordingService.refresh()
+          }
+          started && (state == StreamState.CLOSED || state == StreamState.STOPPED) -> interrupted("Camera stream ended")
+          else -> status = state.toString()
+        }
       }
     }
     launch(start = CoroutineStart.UNDISPATCHED) {
@@ -513,6 +549,7 @@ internal object CameraMode {
       // One reusable scratch buffer per session. Both muxer and codec consume it synchronously.
       var data = ByteArray(0)
       video.videoStream.collect { frame ->
+        if (streamPaused) return@collect
         val buffer = frame.buffer.duplicate()
         val length = buffer.remaining()
         if (!frame.isCompressed || length == 0) return@collect
@@ -538,7 +575,10 @@ internal object CameraMode {
           metrics = "${frame.width} × ${frame.height}   ${frames * 1000 / elapsed} fps   ${bytes * 8 / elapsed} kb/s HEVC"
           bufferLine = if (output.preRoll > 0 && !recording) {
             val bytesText = android.text.format.Formatter.formatFileSize(app, output.bufferedBytes.toLong())
-            "Pre-record   ${output.bufferedMs / 1000}s / ${output.preRoll}s · $bytesText"
+            val seconds = output.bufferedMs / 1000
+            val available = "%d:%02d".format(seconds / 60, seconds % 60)
+            val target = "%d:%02d".format(output.preRoll / 60, output.preRoll % 60)
+            "Pre-record · $available / $target · $bytesText"
           } else ""
           Log.i("MvpCamera", metrics)
           frames = 0
@@ -614,6 +654,7 @@ internal object CameraMode {
     stream = null
     active = false
     streaming = false
+    streamPaused = false
     status = if (saved == null) message else "$message · clip saved"
   }
 
@@ -718,7 +759,7 @@ internal object CameraMode {
     if (handsFree) {
       feedback(3)
       RecordingService.refresh()
-    } else if (hidden) stop(status) else if (!micActive && whistleMode != 0) configureInput()
+    } else if (hidden) stop(status) else if (!streamPaused && !micActive && whistleMode != 0) configureInput()
   }
 
   fun toggleRecording(context: Context) {
@@ -991,6 +1032,7 @@ internal fun CameraScreen(
         if (!CameraMode.streaming && !CameraMode.recording) {
           StandbyFinder(when {
             CameraMode.pausedForMeta -> "META CAPTURE"
+            CameraMode.streamPaused -> "PAUSED ON GLASSES"
             CameraMode.active -> "CONNECTING"
             CameraMode.handsFree -> "WAITING FOR GLASSES"
             else -> "STANDBY"
@@ -1035,9 +1077,21 @@ internal fun CameraScreen(
         if (CameraMode.burstRemaining > 1) Text("${CameraMode.burstRemaining} left",
             Modifier.align(Alignment.BottomEnd).background(Color.Black).padding(6.dp))
         if (CameraMode.countdown > 0) Text(CameraMode.countdown.toString(), style = MaterialTheme.typography.displayLarge)
-        if (CameraMode.recording) Text(if (CameraMode.recordInfo.startsWith("REC")) "● REC" else "ARMED",
-            Modifier.align(Alignment.TopCenter).background(Color(0xFF990E27)).padding(6.dp),
-            color = Color.White, style = MaterialTheme.typography.labelMedium)
+        if (CameraMode.streaming || CameraMode.recording) {
+          val writing = CameraMode.recording && CameraMode.recordInfo.startsWith("REC")
+          val label = when {
+            writing -> "● REC"
+            CameraMode.recording -> "STARTING VIDEO"
+            else -> "LIVE PREVIEW"
+          }
+          Text(label, Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
+              .background(if (writing) Color(0xFF990E27) else Color(0xC8212730), RoundedCornerShape(20.dp))
+              .padding(horizontal = 12.dp, vertical = 5.dp),
+              color = Color.White, style = MaterialTheme.typography.labelMedium)
+        }
+      }
+      if (CameraMode.streamPaused) {
+        Text("Tap the right temple to resume this session.", style = MaterialTheme.typography.bodySmall)
       }
       if (!CameraMode.recording && CameraMode.bufferLine.isNotEmpty())
         Text(CameraMode.bufferLine, style = MaterialTheme.typography.labelMedium, color = Accent)
@@ -1111,17 +1165,22 @@ internal fun CameraScreen(
           }
           if (watched) TextButton(onClick = CameraMode::syncFolder) { Text("Check folder now") }
 
+          Text("Record with the glasses button for native quality, then import and save in Meta AI.",
+              style = MaterialTheme.typography.bodySmall)
           TextButton(enabled = CameraMode.importProgress.isEmpty(), onClick = {
             importMedia.launch(arrayOf("video/*", "image/*"))
           }) { Text("Import photos & videos") }
         }
       }
-      if (CameraMode.importProgress.isNotEmpty()) Text(CameraMode.importProgress)
+      if (!showLibrary && CameraMode.importProgress.isNotEmpty()) Text(CameraMode.importProgress)
     }
   }
   if (showLibrary) {
     OriginalsGallery(
         files = library,
+        importStatus = CameraMode.importProgress.ifEmpty { CameraMode.importResult },
+        importing = CameraMode.importProgress.isNotEmpty(),
+        onImport = { importMedia.launch(arrayOf("video/*", "image/*")) },
         onProcess = onProcess,
         onClose = { if (openLibrary) onBack() else showLibrary = false },
         onExport = { file ->

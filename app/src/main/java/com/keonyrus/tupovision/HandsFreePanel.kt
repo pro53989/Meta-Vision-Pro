@@ -107,7 +107,8 @@ internal fun HandsFreePanel(options: CameraOptions, request: suspend (Permission
                 Text("Test only. No camera, recording or uploads.")
               }
             } else {
-              item { Text("Arm once for this session. Vanta Lens follows the linked glasses connection, including when the screen is off. While ready, the camera and mic are active and the notification can end the session.") }
+              item { Text("Arm once for this session. With reconnect enabled, Vanta waits for the glasses to return. While ready, the camera and mic are active even with the screen off. End the session from the notification.") }
+              item { Text("A right-temple tap can pause or resume an open glasses stream. Press Vanta Record or whistle once to save the buffered footage.") }
               if (!options.enabled("sound")) item { PreRecordChoice(options) }
               item {
                 OptionSwitch("Reconnect while armed", "Wait for the linked glasses to return after a disconnect.",

@@ -136,6 +136,15 @@ def local_topaz() -> tuple[Path, Path] | None:
     return executable, models
 
 
+def available_presets(presets: tuple[str, ...] = PRESETS) -> tuple[str, ...]:
+    supported = set(presets)
+    if supported.intersection((TOPAZ_PRESET, TWO_PASS_PRESET)) and not local_topaz():
+        supported.difference_update((TOPAZ_PRESET, TWO_PASS_PRESET))
+    if supported.intersection((SEED_PRESET, TWO_PASS_PRESET)) and not seedvr2_local.available():
+        supported.difference_update((SEED_PRESET, TWO_PASS_PRESET))
+    return tuple(preset for preset in presets if preset in supported)
+
+
 def ignore_progress(message, eta):
     pass
 

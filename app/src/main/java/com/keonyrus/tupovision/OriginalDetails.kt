@@ -26,18 +26,30 @@ internal fun File.mediaDetails(): String {
     fun number(key: Int) = reader.extractMetadata(key)?.toLongOrNull()
     val width = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
     val height = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+    val rotation = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+    val rotated = rotation == 90L || rotation == 270L
+    val displayedWidth = if (rotated) height else width
+    val displayedHeight = if (rotated) width else height
     val duration = number(MediaMetadataRetriever.METADATA_KEY_DURATION)
+    val frameCount = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
+    val measuredFps = if (frameCount != null && frameCount > 0 && duration != null && duration > 0)
+      frameCount * 1000.0 / duration else null
     val bitrate = number(MediaMetadataRetriever.METADATA_KEY_BITRATE)
     val audio = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
     val transfer = number(MediaMetadataRetriever.METADATA_KEY_COLOR_TRANSFER)
     listOfNotNull(
-        if (width != null && height != null) "$width × $height" else null,
+        if (displayedWidth != null && displayedHeight != null) "$displayedWidth × $displayedHeight" else null,
+        measuredFps?.let { "%.1f fps".format(it) },
         duration?.let { "%d:%02d".format(it / 60000, it / 1000 % 60) },
         bitrate?.let { "%.2f Mbps".format(it / 1_000_000.0) },
-        if (audio == "yes") "Audio" else "Video only",
+        when (audio) {
+          "yes" -> "Audio"
+          "no" -> "Video only"
+          else -> null
+        },
         when (transfer?.toInt()) {
-          android.media.MediaFormat.COLOR_TRANSFER_HLG -> "HLG"
-          android.media.MediaFormat.COLOR_TRANSFER_ST2084 -> "PQ"
+          android.media.MediaFormat.COLOR_TRANSFER_HLG -> "HLG HDR"
+          android.media.MediaFormat.COLOR_TRANSFER_ST2084 -> "PQ HDR"
           else -> null
         },
     ).joinToString(" · ")

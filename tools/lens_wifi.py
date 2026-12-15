@@ -18,7 +18,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from media_benchmark import SEED_PRESET, TOPAZ_PRESET, TWO_PASS_PRESET, digest, render
+from media_benchmark import SEED_PRESET, TOPAZ_PRESET, TWO_PASS_PRESET, available_presets, digest, render
 
 PORT = 48716
 ROOT = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "MetaVisionPro" / "wifi"
@@ -67,6 +67,24 @@ class Receiver(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def authorized(self) -> bool:
+        return hmac.compare_digest(self.headers.get("Authorization", "").encode(),
+                                   self.server.authorization)
+
+    def do_GET(self):
+        if not self.authorized():
+            self.send_error(403)
+            return
+        if self.path != "/presets":
+            self.send_error(404)
+            return
+        body = json.dumps({"presets": available_presets(MODES)}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_POST(self):
         try:
             self.receive()
@@ -76,8 +94,7 @@ class Receiver(http.server.BaseHTTPRequestHandler):
 
     def receive(self):
         self.connection.settimeout(60)
-        if not hmac.compare_digest(self.headers.get("Authorization", "").encode(),
-                                   self.server.authorization):
+        if not self.authorized():
             self.send_error(403)
             return
         match = ROUTE.fullmatch(self.path)

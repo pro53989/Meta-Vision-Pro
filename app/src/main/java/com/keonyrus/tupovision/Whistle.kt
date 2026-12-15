@@ -91,6 +91,9 @@ internal class Whistle(
 internal data class BufferedFrame(val bytes: ByteArray, val pts: Long, val key: Boolean, val width: Int, val height: Int)
 
 internal const val PRE_RECORD_MAX_BYTES = 32 * 1024 * 1024
+internal const val PRE_RECORD_EXTENDED_BYTES = 64 * 1024 * 1024
+internal const val PRE_RECORD_STANDARD_SECONDS = 300
+internal const val PRE_RECORD_EXTENDED_SECONDS = 600
 
 internal class RollingFrames(private val cap: Int = PRE_RECORD_MAX_BYTES) {
   val frames = ArrayDeque<BufferedFrame>()
@@ -98,12 +101,12 @@ internal class RollingFrames(private val cap: Int = PRE_RECORD_MAX_BYTES) {
     private set
   val durationUs get() = if (frames.size > 1) frames.last().pts - frames.first().pts else 0L
   fun clear() { frames.clear(); size = 0 }
-  fun add(packet: BufferedFrame, seconds: Int) {
+  fun add(packet: BufferedFrame, seconds: Int, budget: Int = cap) {
     if (frames.lastOrNull()?.let { it.width != packet.width || it.height != packet.height || it.pts > packet.pts } == true) clear()
     if (frames.isEmpty() && !packet.key) return
     frames.addLast(packet)
     size += packet.bytes.size
-    while (frames.isNotEmpty() && (size > cap || packet.pts - frames.first().pts > seconds * 1_000_000L || !frames.first().key)) {
+    while (frames.isNotEmpty() && (size > minOf(cap, budget) || packet.pts - frames.first().pts > seconds * 1_000_000L || !frames.first().key)) {
       size -= frames.removeFirst().bytes.size
     }
   }

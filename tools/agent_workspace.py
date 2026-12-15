@@ -17,8 +17,7 @@ import threading
 from phone_link import PhoneLink
 from datetime import datetime, timezone
 
-from media_benchmark import PRESETS, SEED_PRESET, TOPAZ_PRESET, TWO_PASS_PRESET, digest, local_topaz, probe, render
-import seedvr2_local
+from media_benchmark import PRESETS, available_presets, digest, probe, render
 
 PACKAGE = "com.keonyrus.tupovision"
 PHONE_ROOT = "files/agent_jobs"
@@ -128,13 +127,8 @@ def detect() -> dict[str, object]:
             except (ValueError, OSError, subprocess.TimeoutExpired):
                 state["reason"] = "Authentication or sandbox probe unavailable"
         agents[label] = state
-    supported = set(PRESETS)
-    if not local_topaz():
-        supported.difference_update((TOPAZ_PRESET, TWO_PASS_PRESET))
-    if not seedvr2_local.available():
-        supported.difference_update((SEED_PRESET, TWO_PASS_PRESET))
-    presets = tuple(preset for preset in PRESETS if preset in supported)
-    return {"agents": agents, "tools": {name: bool(path) for name, path in tool_paths().items()}, "presets": presets}
+    return {"agents": agents, "tools": {name: bool(path) for name, path in tool_paths().items()},
+            "presets": available_presets()}
 
 
 class Phone:
