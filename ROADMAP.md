@@ -71,6 +71,10 @@ Evaluate FFmpeg, NVIDIA acceleration, Topaz integration where installed, and sui
 
 Studio Finish retains resolution and source color. Studio 4K extends the long edge to 3840 pixels while preserving aspect ratio. Studio SDR delivers Rec.709 and tone-maps HLG input. The two HDR-aware Studio presets preserve HLG when the source declares it. Sharpening and denoising should be evaluated against the original before release. The output preserves source audio and stores a separate video.
 
+### Local neural restoration
+
+For heavily compressed SDR video, the camera branch offers Topaz Proteus, SeedVR2, and a two-pass Topaz to SeedVR2 preset. The two-pass workflow uses a 2× ProRes intermediate, temporal SeedVR2 refinement at the intermediate resolution, and a separate 4K export. SeedVR2 uses the official ComfyUI core model and bounded frame groups with overlapping context. Compare facial texture, moving edges and flicker before choosing a restoration preset. Verify pass progress and ETA through AI Workspace.
+
 ## 7. Polish
 
 - Camera branch implements foreground timed HEVC clips, manual splitting, storage and session limits, a photo timer, persistent monitor controls, preview decoder suspension and six programmable HID button slots. See HANDOFF.md for test boundaries.
