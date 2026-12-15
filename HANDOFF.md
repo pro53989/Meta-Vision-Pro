@@ -128,6 +128,11 @@ Camera code checkpoint 2ffb791 on ai/codex/camera only. DAT remains 1.0.1. Chang
 - Verified offline assembleDebug testDebugUnitTest lintDebug on JDK 17 / Gradle 8.14.1. Six tests passed, lint reported 0 errors and 36 warnings. Existing signing certificate verified. Synthetic FFmpeg HEVC test used 320 frames at 10 fps, 20-frame closed GOP, no B frames. The production parser matched all 16 FFprobe keyframes. A 15 s policy split the elementary stream at 16 s and both decoded segments together matched the input frames byte for byte. This exercises parsing and timing only.
 - No USB device in ADB. Local API 37 emulator exited before connection without hardware acceleration. APK installation, UI layout, shader rendering, Android MP4 rollover, battery/RAM, remote hardware and long-session reliability remain unverified. Firmware, media, consent and rollback unchanged.
 
+## 2026-12-15 — Vanta Lens
+
+- Android display name is Vanta Lens on ai/codex/camera at 1036604. The project and repository remain Meta Vision Pro. Kept the application ID, signing identity, callback scheme, upstream attribution and MIT license. New adaptive launcher and notification icons, graphite/lime dashboard, connection status and standby viewfinder. Updated the Android manifest, resources, LensDesign, MainActivity, CameraMode, KeepAliveService and ChatGptAuth.
+- Full offline rebuild, six tests, lint (36 warnings, no errors), package label and signer checks passed. ADB initially showed an authorized phone, then USB writes failed during streamed install and the first chunked retry. Installation and screen checks are unconfirmed. Reconnect, install with data preserved and verify the launcher, dashboard and camera standby before hardware tests. No changes to firmware or consent.
+
 ## Next Prompt Queue
 
 > On an authorized phone install the signed camera update with adb install -r. Verify 15 s continuous clips for one minute, manual Split, cancellation, background stop, storage limits, playback and remote Test mode. Inspect all MP4 files with FFprobe and compare memory with and without preview decoding. Resume matched native/DAT low-light tests and authenticated wireless transfer.
