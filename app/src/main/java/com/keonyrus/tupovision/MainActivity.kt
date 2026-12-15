@@ -38,7 +38,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,7 +63,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-private val Accent = Color(0xFF19C37D)
+internal val Accent = Color(0xFFCCFF59)
 private val Warning = Color(0xFFFFB454)
 
 class MainActivity : ComponentActivity() {
@@ -132,7 +131,7 @@ class MainActivity : ComponentActivity() {
       val state by Engine.state.collectAsStateWithLifecycle()
       val bluetoothGranted = checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
           android.content.pm.PackageManager.PERMISSION_GRANTED
-      MaterialTheme(colorScheme = darkColorScheme(primary = Accent, onPrimary = Color.Black)) {
+      MaterialTheme(colorScheme = LensColors) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
           if (workspaceOpen) AgentWorkspaceScreen(this) { workspaceOpen = false }
           else if (cameraOpen) CameraScreen(
@@ -191,7 +190,7 @@ class MainActivity : ComponentActivity() {
 
   private fun copyLog() {
     val clipboard = getSystemService(ClipboardManager::class.java)
-    clipboard.setPrimaryClip(ClipData.newPlainText("Tupo Vision log", Engine.logText()))
+    clipboard.setPrimaryClip(ClipData.newPlainText("Vanta Lens log", Engine.logText()))
   }
 }
 
@@ -217,11 +216,7 @@ private fun Screen(
               .padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Text("Tupo Vision", style = MaterialTheme.typography.headlineSmall)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      OutlinedButton(onClick = onCamera) { Text("Glasses camera") }
-      OutlinedButton(onClick = onWorkspace) { Text("AI Workspace") }
-    }
+    LensDashboard(state.hasActiveDevice, state.registered, onCamera, onWorkspace)
 
     val error = state.error
     if (error != null) {
@@ -239,6 +234,8 @@ private fun Screen(
     if (!state.liveMode) ChatGptSection(state, onSignIn)
     SettingsSection(state, onNotificationAccess)
     LogSection(state, onCopyLog)
+    Text("Vanta Lens  /  Based on Tupo Vision by KeonyRus", style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
   }
 }
 
@@ -256,12 +253,16 @@ private fun ConversationSection(state: UiState, onStart: () -> Unit) {
     }
     if (!ready && !state.running) {
       Text(
-          "Finish the steps below first: permissions, linking the glasses, and " +
-              if (state.liveMode) "a Gemini API key." else "ChatGPT sign-in.",
+          when {
+            !state.permissionsGranted -> "Grant Bluetooth and microphone access below."
+            !state.registered -> "Link your glasses in the Glasses section."
+            state.liveMode -> "Add a Gemini API key in Assistant. Camera works separately."
+            else -> "Sign in to ChatGPT below. Camera works separately."
+          },
           style = MaterialTheme.typography.bodySmall,
       )
     }
-    Text(state.phase.label, style = MaterialTheme.typography.titleMedium, color = Accent)
+    if (state.running) Text(state.phase.label, style = MaterialTheme.typography.titleMedium, color = Accent)
     if (state.partial.isNotEmpty()) Text("… ${state.partial}")
     if (state.question.isNotEmpty()) Text("You: ${state.question}")
     if (state.answer.isNotEmpty()) {
@@ -309,7 +310,7 @@ private fun GlassesSection(
     onRegister: () -> Unit,
     onUnregister: () -> Unit,
 ) {
-  Section("1. Glasses") {
+  Section("Glasses") {
     StatusLine(state.permissionsGranted, "Permissions: Bluetooth and microphone")
     if (!state.permissionsGranted) {
       OutlinedButton(onClick = onGrantPermissions) { Text("Grant permissions") }
@@ -340,7 +341,7 @@ private fun GlassesSection(
 
 @Composable
 private fun AssistantSection(state: UiState) {
-  Section("2. Assistant") {
+  Section("Assistant") {
     SettingSwitch(
         title = "Live voice (Gemini Live)",
         subtitle =
@@ -448,9 +449,9 @@ private fun SettingsSection(state: UiState, onNotificationAccess: () -> Unit) {
     if (!state.mediaAccess) {
       OutlinedButton(onClick = onNotificationAccess) { Text("Grant notification access") }
       Text(
-          "Android only lets an app see which music app is playing with this access. Tupo " +
-              "Vision reads no notifications. If the switch there is greyed out, open " +
-              "Android Settings → Apps → Tupo Vision → ⋮ → Allow restricted settings first.",
+          "Android only lets an app see which music app is playing with this access. Vanta " +
+              "Lens reads no notifications. If the switch there is greyed out, open " +
+              "Android Settings → Apps → Vanta Lens → ⋮ → Allow restricted settings first.",
           style = MaterialTheme.typography.bodySmall,
       )
     }
@@ -525,7 +526,8 @@ private fun LogSection(state: UiState, onCopyLog: () -> Unit) {
 private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
   Card(modifier = Modifier.fillMaxWidth()) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Text(title, style = MaterialTheme.typography.titleMedium)
+      Text(title, style = MaterialTheme.typography.titleMedium,
+          fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
       content()
     }
   }

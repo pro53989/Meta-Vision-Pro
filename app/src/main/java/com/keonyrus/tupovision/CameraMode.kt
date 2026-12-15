@@ -18,6 +18,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -499,11 +501,13 @@ internal fun CameraScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onBack) { Text("‹ Assistant") }
-        Text("DAT · ${quality.name} / $fps fps · Video only", style = MaterialTheme.typography.labelLarge)
+        TextButton(onClick = onBack) { Text("‹ Home") }
+        Spacer(Modifier.weight(1f))
+        Text("${quality.name}  /  $fps FPS  /  VIDEO ONLY", style = MaterialTheme.typography.labelMedium,
+            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
       }
       BoxWithConstraints(
-          Modifier.fillMaxWidth().height(350.dp).background(Color.Black),
+          Modifier.fillMaxWidth().height(350.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black),
           contentAlignment = Alignment.Center,
       ) {
         val previewWidth = minOf(maxWidth, maxHeight * CameraMode.aspect)
@@ -529,7 +533,9 @@ internal fun CameraScreen(
           update = { grade.apply(it, options.enabled("zebra")) },
           modifier = Modifier.width(previewWidth).aspectRatio(CameraMode.aspect),
         )
-        if (CameraMode.recording && options.enabled("economy")) {
+        if (!CameraMode.streaming && !CameraMode.recording) {
+          StandbyFinder(if (CameraMode.active) "CONNECTING" else "STANDBY")
+        } else if (CameraMode.recording && options.enabled("economy")) {
           Box(Modifier.matchParentSize().background(Color.Black), contentAlignment = Alignment.Center) {
             Text("Video preview paused")
           }
@@ -553,8 +559,10 @@ internal fun CameraScreen(
             Modifier.align(Alignment.TopCenter).background(Color(0xFF990E27)).padding(6.dp),
             color = Color.White, style = MaterialTheme.typography.labelMedium)
       }
-      if (options.enabled("metrics", true)) Text(CameraMode.metrics.ifEmpty { "Waiting for stream metrics" })
-      Text(CameraMode.status, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+      if (options.enabled("metrics", true) && CameraMode.active && CameraMode.metrics.isNotEmpty())
+        Text(CameraMode.metrics, color = Accent, style = MaterialTheme.typography.labelMedium,
+            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+      Text(if (!CameraMode.active && CameraMode.status == "Ready") "Tap Preview to connect your glasses" else CameraMode.status, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
       if (CameraMode.needsConsent) {
         TextButton(onClick = { CameraMode.requestConsent(context, quality, fps, request) }) {
           Text("Open Meta AI camera consent")
@@ -564,13 +572,15 @@ internal fun CameraScreen(
         !bluetoothGranted -> Button(onClick = onPermissions) { Text("Allow Bluetooth access") }
         !registered -> Button(onClick = onRegister) { Text("Link glasses through Meta AI") }
         else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedButton(onClick = {
+          OutlinedButton(modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp), onClick = {
             if (CameraMode.active) CameraMode.stop() else CameraMode.start(quality, fps, request)
           }) { Text(if (CameraMode.active) "Close" else "Preview") }
-          Button(enabled = CameraMode.streaming, onClick = {
+          Button(modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp), enabled = CameraMode.streaming, onClick = {
             if (CameraMode.countdown > 0) CameraMode.cancelTimer() else CameraMode.photo(context)
           }) { Text(if (CameraMode.countdown > 0) "Cancel" else "Photo") }
-          Button(enabled = CameraMode.streaming || CameraMode.recording, onClick = { CameraMode.toggleRecording(context) }) {
+          Button(modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp),
+              colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6864), contentColor = Color.Black),
+              enabled = CameraMode.streaming || CameraMode.recording, onClick = { CameraMode.toggleRecording(context) }) {
             Text(if (CameraMode.recording) "Stop REC" else "REC")
           }
         }
