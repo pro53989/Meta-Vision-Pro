@@ -19,6 +19,12 @@ Camera checkpoint 1c3f7ee includes opt-in phone audio, whistle triggers, thermal
 4. Benchmark steady color, low-light, stabilization and HLG processing with repeatable scenes. Explore highlight extraction, LUTs, motion-aware correction and manual software grading for stills.
 5. Add opt-in AI memory, model fallback, usage and budget controls. Preserve local-only workflows.
 
+## Hands-free and app controls
+
+The camera branch now supports explicitly armed camera and microphone standby, offline one-whistle video and two-whistle photo commands, a mic-only test, Android input selection, notification controls, haptics and a time limit. Test sustained locked-screen behavior, noise rejection, interruptions and Bluetooth recovery. Camera consent, notification and glasses indicators remain mandatory. The shortcut does not auto-arm or restart a disconnected camera.
+
+Settings includes app-wide themes, density, accents, type scale, shortcut visibility, library order, assistant controls and diagnostics. Manage storage reports local media usage and protects workspace files and unfinished captures. Test Trash, restoration and permanent deletion with disposable fixtures only.
+
 ## 1. Foundation
 
 - Inspect the connected phone with ADB and provision missing Android tools.
