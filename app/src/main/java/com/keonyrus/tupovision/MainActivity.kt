@@ -63,7 +63,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-internal val Accent = Color(0xFFCCFF59)
+internal val Accent: Color @Composable get() = MaterialTheme.colorScheme.primary
 private val Warning = Color(0xFFFFB454)
 
 class MainActivity : ComponentActivity() {
@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
       }
 
   private var cameraOpen by mutableStateOf(false)
+  private var handShortcut = false
   private var previewRequested = false
   private var workspaceOpen by mutableStateOf(false)
   private var selectedOriginal: Uri? = null
@@ -132,7 +133,8 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     setContent {
       val state by Engine.state.collectAsStateWithLifecycle()
-      MaterialTheme(colorScheme = LensColors) {
+      val preferences = remember { LensPreferences(applicationContext) }
+      LensTheme(preferences) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
           if (workspaceOpen) AgentWorkspaceScreen(this, selectedOriginal) {
             workspaceOpen = false
@@ -145,6 +147,7 @@ class MainActivity : ComponentActivity() {
               connectionError = state.connectionError,
               linkedDevice = state.hasActiveDevice,
               startPreview = previewRequested,
+              showHands = handShortcut,
               openLibrary = libraryRequested,
               onProcess = { uri ->
                 ring.cancel()
@@ -166,9 +169,10 @@ class MainActivity : ComponentActivity() {
               onUnregister = { Engine.unregister(this) },
               onSignIn = { Engine.signIn(this) },
               onStart = { Engine.start(::requestWearablesPermission) },
-              onCamera = { libraryRequested = false; previewRequested = false; cameraOpen = true },
-              onLibrary = { libraryRequested = true; previewRequested = false; cameraOpen = true },
-              onPreview = { libraryRequested = false; previewRequested = true; cameraOpen = true },
+              onHands = { handShortcut = true; libraryRequested = false; previewRequested = false; cameraOpen = true },
+              onCamera = { handShortcut = false; libraryRequested = false; previewRequested = false; cameraOpen = true },
+              onLibrary = { handShortcut = false; libraryRequested = true; previewRequested = false; cameraOpen = true },
+              onPreview = { handShortcut = false; libraryRequested = false; previewRequested = true; cameraOpen = true },
               onBluetooth = { androidPermissions.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT)) },
               onWorkspace = { workspaceOpen = true },
               onCopyLog = ::copyLog,
@@ -224,6 +228,7 @@ private fun Screen(
     onSignIn: () -> Unit,
     onStart: () -> Unit,
     onCamera: () -> Unit,
+    onHands: () -> Unit,
     onLibrary: () -> Unit,
     onPreview: () -> Unit,
     onBluetooth: () -> Unit,
@@ -231,13 +236,21 @@ private fun Screen(
     onCopyLog: () -> Unit,
     onNotificationAccess: () -> Unit,
 ) {
+  var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("Home") }
+  val preferences = LocalLens.current
+  if (page != "Home") androidx.activity.compose.BackHandler { page = "Home" }
+  if (page == "Storage") {
+    StoragePage { page = "Home" }
+    return
+  }
+  val scroll = androidx.compose.runtime.key(page) { rememberScrollState() }
   Column(
       modifier =
           Modifier.fillMaxSize()
               .safeDrawingPadding()
-              .verticalScroll(rememberScrollState())
+              .verticalScroll(scroll)
               .padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
+      verticalArrangement = Arrangement.spacedBy(if (preferences.flag("dense")) 8.dp else 14.dp),
   ) {
     val (label, action) = when {
       !state.metaInstalled -> "Install Meta AI" to onInstallMetaAi
@@ -248,7 +261,31 @@ private fun Screen(
       state.hasActiveDevice -> "Live preview" to onPreview
       else -> "Connect & preview" to onPreview
     }
-    LensDashboard(state.hasActiveDevice, state.registered, onCamera, onWorkspace, label, action, onLibrary)
+    if (page != "Home") {
+      TextButton(onClick = { page = "Home" }) { Text("‹  Home") }
+      Text(page, style = MaterialTheme.typography.headlineMedium)
+      when (page) {
+        "Settings" -> {
+          AppearanceSettings(preferences) { page = "Storage" }
+          GlassesSection(state, onGrantPermissions, onInstallMetaAi, onRegister, onUnregister)
+          SettingsSection(state, onNotificationAccess)
+          TextButton(onClick = { page = "Diagnostics" }) { Text("Diagnostics & logs") }
+          Text("Vanta Lens  /  Based on Tupo Vision by KeonyRus", style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        "Assistant" -> {
+          ConversationSection(state, onStart)
+          AssistantSection(state)
+          if (!state.liveMode) ChatGptSection(state, onSignIn)
+        }
+        "Diagnostics" -> LogSection(state, onCopyLog)
+      }
+    } else {
+      LensDashboard(state, onCamera, onWorkspace, label, action, onLibrary, onHands) { page = it }
+      if (!state.registered || !state.bluetoothGranted)
+        GlassesSection(state, onGrantPermissions, onInstallMetaAi, onRegister, onUnregister)
+      if (state.running) ConversationSection(state, onStart)
+    }
     state.connectionError?.let { Text(it, color = Warning) }
 
     val error = state.error
@@ -261,14 +298,6 @@ private fun Screen(
       }
     }
 
-    ConversationSection(state, onStart)
-    GlassesSection(state, onGrantPermissions, onInstallMetaAi, onRegister, onUnregister)
-    AssistantSection(state)
-    if (!state.liveMode) ChatGptSection(state, onSignIn)
-    SettingsSection(state, onNotificationAccess)
-    LogSection(state, onCopyLog)
-    Text("Vanta Lens  /  Based on Tupo Vision by KeonyRus", style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
   }
 }
 

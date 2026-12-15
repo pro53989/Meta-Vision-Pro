@@ -22,7 +22,7 @@ internal class CameraOptions(context: Context) {
     prefs.edit().putInt(key, value).apply()
   }
   fun enabled(key: String, default: Boolean = false) = value(key, if (default) 1 else 0) == 1
-  private val excluded = setOf("sound", "background", "whistle", "sensitivity")
+  private val excluded = setOf("sound", "background", "whistle", "sensitivity", "gap", "personal", "input", "handsMinutes", "handsVibrate")
   fun saveProfile(slot: Int) {
     val snapshot = org.json.JSONObject(values.filterKeys { it !in excluded })
     prefs.edit().putString("profile_$slot", snapshot.toString()).apply()
@@ -155,14 +155,15 @@ internal fun CameraSettings(options: CameraOptions, ring: RingControls, grade: P
       } else if (section == 2) {
         if (CameraMode.active) Text("Close preview to change microphone or whistle settings.")
         else {
+          MicChoice(options)
           OptionSwitch("Record microphone", "Listen from preview start and save mono AAC with video. Disables pre-record.", enabled("sound")) {
             gated("sound", if (it) 1 else 0, android.Manifest.permission.RECORD_AUDIO)
           }
           if (enabled("sound")) pick("sync", "Audio delay", "Positive values delay audio relative to arriving video.", listOf(-300,-200,-100,0,100,200,300,500)) { "$it ms" }
-          val modes = listOf("Off", "Test only", "Start / stop video", "Photo / stop video")
-          Choice("Sharp whistle", "A short high whistle triggers on release during visible preview. Test first. Similar sounds can trigger it.",
+          val modes = listOf("Off", "Test only", "Video only", "Photo / stop video", "One video · two photo")
+          Choice("Preview whistles", "Applies to regular preview. Hands-free always uses one for video and two for a photo.",
               modes[value("whistle")], modes) { gated("whistle", it, android.Manifest.permission.RECORD_AUDIO) }
-          if (value("whistle") != 0) {
+          run {
             val levels = listOf(1500,850,400)
             val names = listOf("Low", "Normal", "High")
             Choice("Sensitivity", "Local detection only. Whistles may be audible in recorded audio.",

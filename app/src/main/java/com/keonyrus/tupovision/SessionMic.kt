@@ -20,7 +20,8 @@ internal class SessionMic {
   }
 
   fun start(context: Context, listen: Boolean, threshold: Int, audio: Boolean,
-            meter: (Int) -> Unit, trigger: () -> Unit, packet: (ByteArray, Long) -> Unit, error: () -> Unit) {
+            paired: Boolean, tuned: Boolean, gapMs: Int, source: Int, route: (String) -> Unit,
+            meter: (Int) -> Unit, trigger: (WhistleCommand) -> Unit, packet: (ByteArray, Long) -> Unit, error: () -> Unit) {
     stop()
     if (!listen && !audio) return
     if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -32,12 +33,53 @@ internal class SessionMic {
       gate.lock()
       var mic: AudioRecord? = null
       var encoder: MediaCodec? = null
+      val manager = context.getSystemService(AudioManager::class.java)
+      var requested: AudioDeviceInfo? = null
+      var restoreMode = false
+      val previousMode = manager.mode
       try {
-        val detector = Whistle(threshold)
-        val input = AudioRecord(MediaRecorder.AudioSource.MIC, 16000, AudioFormat.CHANNEL_IN_MONO,
+        val detector = Whistle(threshold, paired, tuned, gapMs)
+        val bluetooth = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET)
+        if (source == 1 || source == 2) {
+          fun recognized(device: AudioDeviceInfo): Boolean {
+            val label = device.productName.toString().lowercase()
+            return listOf("rb meta", "ray-ban", "ray ban", "oakley meta").any { label.contains(it) }
+          }
+          val available = manager.availableCommunicationDevices.filter { it.type in bluetooth }
+          val media = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter {
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP && recognized(it)
+          }
+          val candidate = available.firstOrNull { headset ->
+            recognized(headset) || media.any { headset.address.isNotBlank() && it.address == headset.address }
+          } ?: if (source == 2 || (media.size == 1 && available.size == 1))
+            available.singleOrNull() else null
+          if (candidate != null && previousMode == AudioManager.MODE_NORMAL) {
+            manager.mode = AudioManager.MODE_IN_COMMUNICATION
+            restoreMode = true
+            if (manager.setCommunicationDevice(candidate)) {
+              requested = candidate
+              withTimeoutOrNull(2500) {
+                while (manager.communicationDevice?.type !in bluetooth) delay(80)
+              }
+            } else {
+              manager.mode = previousMode
+              restoreMode = false
+            }
+          }
+          if (source == 2) check(requested != null)
+        }
+        val audioSource = if (requested != null) MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            else MediaRecorder.AudioSource.MIC
+        val input = AudioRecord(audioSource, 16000, AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT, maxOf(8192, AudioRecord.getMinBufferSize(16000,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT) * 2))
         mic = input
+        val devices = manager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+        val selected = requested
+        val preferred = if (selected != null) devices.firstOrNull {
+          it.type == selected.type && (it.address == selected.address || devices.count { d -> d.type in bluetooth } == 1)
+        } else devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+        if (preferred != null) input.preferredDevice = preferred
         if (audio) {
           encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
           encoder.configure(format(false), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -49,6 +91,8 @@ internal class SessionMic {
         val info = MediaCodec.BufferInfo()
         var offset = 0
         var n = 0
+        var lastId = -1
+        var checks = 0
         while (isActive) {
           val read = input.read(samples, offset, samples.size - offset)
           check(read > 0)
@@ -56,13 +100,32 @@ internal class SessionMic {
           if (offset < samples.size) continue
           offset = 0
           val timestamp = SystemClock.elapsedRealtimeNanos()/1000 - 20_000
-          val fire = listen && detector.feed(samples)
-          if (fire || n++ % 8 == 0) {
+          if (n % 8 == 0 || source == 2) {
+            val device = input.routedDevice
+            val onBluetooth = device?.type in bluetooth
+            if (source == 2 && !onBluetooth) {
+              if (++checks > 150) throw IllegalStateException("Bluetooth input unavailable")
+              n++
+              continue
+            }
+            checks = 0
+            if (device != null && device.id != lastId) {
+              lastId = device.id
+              val label = when {
+                onBluetooth -> "Bluetooth mic"
+                device.type == AudioDeviceInfo.TYPE_BUILTIN_MIC -> "Phone mic"
+                else -> "Input · ${device.productName}"
+              }
+              withContext(Dispatchers.Main) { if (token == generation) route(label) }
+            }
+          }
+          val fire = if (listen) detector.command(samples) else WhistleCommand.NONE
+          if (n++ % 8 == 0 || fire != WhistleCommand.NONE) {
             val peak = samples.maxOf { abs(it.toInt()) } * 100 / 32768
             withContext(Dispatchers.Main) {
               if (token == generation) {
                 meter(peak)
-                if (fire) trigger()
+                if (fire != WhistleCommand.NONE) trigger(fire)
               }
             }
           }
@@ -95,6 +158,12 @@ internal class SessionMic {
       } finally {
         runCatching { mic?.release() }
         runCatching { encoder?.release() }
+        runCatching {
+          if (requested != null && manager.communicationDevice?.id == requested.id) {
+            manager.clearCommunicationDevice()
+          }
+        }
+        if (restoreMode) runCatching { manager.mode = AudioManager.MODE_NORMAL }
         gate.unlock()
       }
     }

@@ -61,7 +61,7 @@ import kotlinx.coroutines.withContext
 private val thumbnailDispatcher = Dispatchers.IO.limitedParallelism(2)
 
 @Composable
-private fun Thumbnail(file: File) {
+internal fun Thumbnail(file: File) {
   val bitmap by produceState<Bitmap?>(null, file) {
     value = withContext(thumbnailDispatcher) {
       runCatching {
@@ -106,6 +106,12 @@ internal fun OriginalsGallery(
       "★" -> files.orEmpty().filter { stars[it.name] == true }
       else -> files.orEmpty()
     }
+    val sorted = when (LocalLens.current.number("order")) {
+      1 -> visible.asReversed()
+      2 -> remember(visible) { visible.sortedByDescending { it.length() } }
+      else -> visible
+    }
+    val thumbs = LocalLens.current.flag("thumbs",true)
     Dialog(onDismissRequest = onClose) {
       Surface(shape = MaterialTheme.shapes.large) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -121,10 +127,10 @@ internal fun OriginalsGallery(
           if (files == null) CircularProgressIndicator()
           else if (visible.isEmpty()) Text("No matching originals")
           LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
-            items(visible, key = { it.name }) { file ->
+            items(sorted, key = { it.name }) { file ->
               Row(Modifier.fillMaxWidth().clickable { selected = file }.padding(vertical = 6.dp),
                   verticalAlignment = Alignment.CenterVertically) {
-                Thumbnail(file)
+                if (thumbs) Thumbnail(file)
                 Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                   Text(file.extension.uppercase() + " · " + android.text.format.Formatter.formatFileSize(context, file.length()))
                   Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(file.lastModified())),

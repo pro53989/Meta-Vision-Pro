@@ -2,21 +2,39 @@ package com.keonyrus.tupovision
 
 import kotlin.math.*
 
-/** 20 ms blocks at 16 kHz. Trigger on release of a short, isolated tonal sound. */
-internal class Whistle(private val threshold: Int = 850) {
-  private var run = 0
-  private var last = 0
-  private var quiet = 4
-  private var cooldown = 0
-  private val bins = DoubleArray(57) { 2 * cos(2 * PI * (it + 22) / 320) }
+internal enum class WhistleCommand { NONE, SINGLE, DOUBLE }
 
-  fun feed(samples: ShortArray): Boolean {
+/** 20 ms PCM blocks. Keep the first release pending until the second onset window closes. */
+internal class Whistle(
+    private val threshold: Int = 850,
+    private val paired: Boolean = false,
+    private val tuned: Boolean = false,
+    gapMs: Int = 420,
+) {
+  private val gap = gapMs.coerceIn(240, 700) / 20
+  private val low = if (tuned) 24 else 22
+  private val bins = DoubleArray((if (tuned) 44 else 78) - low + 1) {
+    2 * cos(2 * PI * (it + low) / 320)
+  }
+  private var hits = 0
+  private var last = -1
+  private var silence = 0
+  private var cooldown = 0
+  private var wait = 0
+  private var peak = 0.0
+  private var floor = 35.0
+  private var blocked = false
+
+  fun feed(samples: ShortArray) = command(samples) != WhistleCommand.NONE
+
+  fun command(samples: ShortArray): WhistleCommand {
     require(samples.size == 320)
-    if (cooldown > 0) { cooldown--; return false }
     var energy = 0.0
     for (s in samples) energy += s.toDouble() * s
+    val level = sqrt(energy / samples.size)
+    val minimum = if (tuned) max(110.0, threshold * .25) else threshold.toDouble()
     var winner = -1
-    if (energy > threshold.toDouble() * threshold * samples.size) {
+    if (level >= max(minimum, floor * 2.1)) {
       var best = 0.0
       for (bin in bins.indices) {
         var a = 0.0
@@ -30,20 +48,43 @@ internal class Whistle(private val threshold: Int = 850) {
         val power = a*a + b*b - c*a*b
         if (power > best) { best = power; winner = bin }
       }
-      if (best < energy * samples.size * .185) winner = -1
+      if (best < energy * samples.size * .175) winner = -1
+    }
+    if (winner < 0) floor += .04 * (min(level, 1200.0) - floor)
+    if (cooldown > 0 || blocked) {
+      if (cooldown > 0) cooldown--
+      blocked = winner >= 0
+      return WhistleCommand.NONE
     }
     if (winner >= 0) {
-      if (run > 0 && abs(winner - last) > 7) run = 100
+      if (hits > 0 && abs(winner - last) > 10) hits = 100
       last = winner
-      run++
-      quiet = 0
-    } else if (++quiet >= 3) {
-      val trigger = run in 5..32
-      run = 0
-      if (trigger) cooldown = 65
-      return trigger
+      hits = min(100, hits + 1)
+      peak = max(peak, level)
+      silence = 0
+    } else if (hits > 0 && ++silence >= 3) {
+      val valid = hits in (if (tuned) 4 else 5)..32 && (!tuned || peak >= threshold * .62)
+      hits = 0
+      peak = 0.0
+      if (valid) {
+        if (!paired) {
+          cooldown = 65
+          return WhistleCommand.SINGLE
+        }
+        if (wait > 0) {
+          wait = 0
+          cooldown = 15
+          return WhistleCommand.DOUBLE
+        }
+        wait = gap
+        return WhistleCommand.NONE
+      }
     }
-    return false
+    if (wait > 0 && hits == 0 && --wait == 0) {
+      cooldown = 8
+      return WhistleCommand.SINGLE
+    }
+    return WhistleCommand.NONE
   }
 }
 

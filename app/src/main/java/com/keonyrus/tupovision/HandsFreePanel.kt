@@ -1,0 +1,150 @@
+package com.keonyrus.tupovision
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.meta.wearable.dat.core.types.Permission
+import com.meta.wearable.dat.core.types.PermissionStatus
+
+@Composable
+internal fun MicChoice(options: CameraOptions) {
+  val choices = listOf("Phone preferred", "Auto · prefer glasses", "Bluetooth required")
+  Choice("Input", "Auto tries recognized glasses and can fall back to the phone. Check the active route.",
+      choices[options.value("input",1)], choices) { options.set("input", it) }
+}
+
+@Composable
+internal fun HandsFreePanel(options: CameraOptions, request: suspend (Permission) -> PermissionStatus, initiallyOpen: Boolean) {
+  val context = LocalContext.current
+  var settings by remember { mutableStateOf(initiallyOpen) }
+  var test by remember { mutableStateOf(false) }
+  var info by remember { mutableStateOf("") }
+  var route by remember { mutableStateOf("") }
+  var level by remember { mutableIntStateOf(0) }
+  var detected by remember { mutableIntStateOf(0) }
+  val tester = remember { SessionMic() }
+  fun closeTest() {
+    tester.stop()
+    test = false
+    route = ""
+    level = 0
+  }
+  fun beginTest() {
+    test = true
+    detected = 0
+    info = "Whistle once, pause, then twice quickly."
+    tester.start(context.applicationContext, true, options.value("sensitivity",850), false,
+        true, options.enabled("personal",true), options.value("gap",420), options.value("input",1),
+        route = { route = it }, meter = { level = it },
+        trigger = {
+          detected++
+          info = if (it == WhistleCommand.DOUBLE) "Double · photo" else "Single · video"
+        },
+        packet = { _, _ -> },
+        error = { closeTest(); info = "No microphone. Check access or try Phone preferred." })
+  }
+  LifecycleEventEffect(Lifecycle.Event.ON_STOP) { closeTest() }
+  DisposableEffect(tester) { onDispose { tester.stop() } }
+  var wantTest by remember { mutableStateOf(false) }
+  fun launchMode() {
+    if (wantTest) beginTest()
+    else {
+      settings = false
+      CameraMode.armHandsFree(options, request)
+    }
+  }
+  val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+    if (result.values.all { it } && result.isNotEmpty()) launchMode()
+    else info = "Allow microphone and recording notifications in Android settings to arm."
+  }
+  fun authorize(testOnly: Boolean) {
+    wantTest = testOnly
+    val needed = buildList {
+      add(Manifest.permission.RECORD_AUDIO)
+      if (!testOnly && Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+    }.filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+    if (needed.isEmpty()) launchMode() else permissions.launch(needed.toTypedArray())
+  }
+  if (CameraMode.handsFree) {
+    OutlinedButton(onClick = { CameraMode.stop("Hands-free ended") }, modifier = Modifier.fillMaxWidth()) {
+      Text(if (CameraMode.recording) "Save & end hands-free" else "End hands-free")
+    }
+  } else {
+    Button(onClick = { settings = true; info = "" }, modifier = Modifier.fillMaxWidth()) {
+      Text("Hands-free  ·  Whistle controls")
+    }
+  }
+  if (settings) {
+    AlertDialog(onDismissRequest = { closeTest(); settings = false },
+        title = { Text(if (test) "Test whistles" else "Hands-free") },
+        text = {
+          androidx.compose.foundation.lazy.LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+              Text("1 whistle   Start or stop video", color = Accent)
+              Text("2 whistles   Take one photo", color = Accent)
+            }
+            if (test) {
+              item {
+                Text(route.ifEmpty { "Opening microphone…" })
+                LinearProgressIndicator(progress = { level / 100f }, modifier = Modifier.fillMaxWidth())
+                Text("$detected detected · $info")
+                Text("Test only. No camera, recording or uploads.")
+              }
+            } else {
+              item { Text("Arming keeps the glasses camera and microphone active with a notification, even when locked. Wait for Ready before locking. Similar sounds can trigger capture.") }
+              item { MicChoice(options) }
+              item {
+                val levels = listOf(1500,850,400)
+                val labels = listOf("Low","Normal","High")
+                Choice("Sensitivity", "Start with Normal. Use High for quieter whistles.",
+                    labels[levels.indexOf(options.value("sensitivity",850))], labels) {
+                  options.set("sensitivity",levels[it])
+                }
+              }
+              item {
+                val times = listOf(5,15,30,60,120)
+                Choice("Time limit", "Ends the session and saves any active recording.",
+                    "${options.value("handsMinutes",30)} min", times.map { "$it min" }) {
+                  options.set("handsMinutes",times[it])
+                }
+              }
+              item {
+                OptionSwitch("Tuned whistle", "Optimized for short rising whistles. All detection runs locally.",
+                    options.enabled("personal",true)) { options.set("personal",if (it) 1 else 0) }
+              }
+              item {
+                val delays = listOf(300,420,550,700)
+                Choice("Double gap", "Single whistle waits briefly for the second.",
+                    "${options.value("gap",420)} ms", delays.map { "$it ms" }) { options.set("gap", delays[it]) }
+              }
+              item {
+                OptionSwitch("Vibration", "One pulse ready or video requested, two photo saved, three video ended.",
+                    options.enabled("handsVibrate",true)) { options.set("handsVibrate",if (it) 1 else 0) }
+              }
+              item { Text(if (options.enabled("sound")) "Video saves microphone audio." else "Video audio is off. Microphone is for detection only.") }
+              if (info.isNotBlank()) item { Text(info) }
+            }
+          }
+        },
+        confirmButton = {
+          if (test) Button(onClick = { closeTest(); info = "" }) { Text("Finish test") }
+          else Button(onClick = { authorize(false) }) { Text("Arm") }
+        },
+        dismissButton = {
+          if (!test) Row {
+            TextButton(onClick = { settings = false }) { Text("Cancel") }
+            TextButton(onClick = { authorize(true) }) { Text("Test mic") }
+          }
+        })
+  }
+}
