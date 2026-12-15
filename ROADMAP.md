@@ -21,7 +21,7 @@ Camera checkpoint 1c3f7ee includes opt-in phone audio, whistle triggers, thermal
 
 ## Hands-free and app controls
 
-The camera branch now supports explicitly armed camera and microphone standby, offline one-whistle video and two-whistle photo commands, a mic-only test, Android input selection, notification controls, haptics and a time limit. Test sustained locked-screen behavior, noise rejection, interruptions and Bluetooth recovery. Camera consent, notification and glasses indicators remain mandatory. The shortcut does not auto-arm or restart a disconnected camera.
+The camera branch now supports explicitly armed camera and microphone standby, offline one-whistle video and two-whistle photo commands, a mic-only test, Android input selection, notification controls, haptics and a time limit. Test sustained locked-screen behavior, noise rejection, interruptions and Bluetooth recovery. Camera consent, notification and glasses indicators remain mandatory. An armed session can wait and reconnect across a case cycle. It starts a new take after a disconnect and requires a visible app to arm again after the session ends.
 
 Settings includes app-wide themes, density, accents, type scale, shortcut visibility, library order, assistant controls and diagnostics. Manage storage reports local media usage and protects workspace files and unfinished captures. Test Trash, restoration and permanent deletion with disposable fixtures only.
 
