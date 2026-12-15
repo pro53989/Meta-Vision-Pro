@@ -14,6 +14,37 @@ import androidx.compose.runtime.*
 internal class PreviewGrade(private val options: CameraOptions) {
   val parameters = mutableStateListOf<Float>().apply { repeat(7) { add(options.value("grade$it") / 100f) } }
 
+  fun reload() {
+    parameters.indices.forEach { parameters[it] = options.value("grade$it") / 100f }
+    resetReference()
+  }
+  private var reference: FloatArray? = null
+  private var gains by mutableStateOf(floatArrayOf(1f,1f,1f))
+  fun resetReference() {
+    reference = null
+    gains = floatArrayOf(1f,1f,1f)
+  }
+  fun measure(data: IntArray) {
+    if (!options.enabled("steady")) return
+    val means = FloatArray(3)
+    var count = 0
+    for (pixel in data) {
+      val g = (pixel shr 8) and 255
+      if (g !in 16..235) continue
+      means[0] += ((pixel shr 16) and 255).toFloat()
+      means[1] += g.toFloat()
+      means[2] += (pixel and 255).toFloat()
+      count++
+    }
+    if (count < data.size / 6) return
+    for (i in means.indices) means[i] = means[i] / count
+    val base = reference ?: means.also { reference = it }
+    gains = FloatArray(3) { i ->
+      val desired = (base[i] / means[i].coerceAtLeast(8f)).coerceIn(.75f, 1.35f)
+      gains[i] * .78f + desired * .22f
+    }
+  }
+
   var bypass by mutableStateOf(false)
   fun save() {
     parameters.forEachIndexed { i, value -> options.set("grade$i", Math.round(value * 100)) }
@@ -28,9 +59,11 @@ internal class PreviewGrade(private val options: CameraOptions) {
   private var cached: RuntimeShader? = null
 
   fun apply(view: TextureView, zebra: Boolean) {
+    val scale = options.value("zoom", 1).toFloat()
+    view.setTransform(android.graphics.Matrix().apply { setScale(scale, scale, view.width/2f, view.height/2f) })
     if (Build.VERSION.SDK_INT < 33) return
     val values = if (bypass) List(7) { 0f } else parameters
-    if (!zebra && values.all { it == 0f }) view.setRenderEffect(null)
+    if (!zebra && !options.enabled("peaking") && !options.enabled("steady") && values.all { it == 0f }) view.setRenderEffect(null)
     else view.setRenderEffect(effect(values, zebra))
   }
 
@@ -40,12 +73,14 @@ internal class PreviewGrade(private val options: CameraOptions) {
         """
         uniform shader image;
         uniform float zebra;
+        uniform float peak;
+        uniform float3 gains;
         uniform float4 tone;
         uniform float3 color;
         half4 main(float2 xy) {
           half4 pixel = image.eval(xy);
           float3 rgb = max(float3(pixel.rgb), 0.0);
-          rgb *= exp2(tone.x);
+          rgb *= gains * exp2(tone.x);
           rgb = pow(rgb, float3(exp2(-tone.y)));
           float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
           rgb += tone.z * 0.35 * pow(clamp(1.0-luma, 0.0, 1.0), 3.0) * clamp(luma*4.0, 0.0, 1.0);
@@ -54,6 +89,11 @@ internal class PreviewGrade(private val options: CameraOptions) {
           luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
           rgb = mix(float3(luma), rgb, 1.0 + color.y);
           rgb *= float3(1.0 + color.z * 0.25, 1.0, 1.0 - color.z * 0.25);
+          if (peak > 0.5) {
+            float dx = abs(float(image.eval(xy+float2(2,0)).g)-float(pixel.g));
+            float dy = abs(float(image.eval(xy+float2(0,2)).g)-float(pixel.g));
+            if (max(dx,dy) > 0.16) return half4(0.25,1.0,0.32,1.0);
+          }
           if (zebra > 0.5 && max(rgb.r, max(rgb.g, rgb.b)) >= 0.98 && fract((xy.x+xy.y)/16.0) < 0.5)
             return half4(1.0, 0.12, 0.0, 1.0);
           return half4(half3(clamp(rgb, 0.0, 1.0)), pixel.a);
@@ -61,6 +101,9 @@ internal class PreviewGrade(private val options: CameraOptions) {
         """.trimIndent(),
     )
     cached = shader
+    shader.setFloatUniform("peak", if (options.enabled("peaking")) 1f else 0f)
+    val rgb = if (!bypass && options.enabled("steady")) gains else floatArrayOf(1f,1f,1f)
+    shader.setFloatUniform("gains", rgb[0],rgb[1],rgb[2])
     shader.setFloatUniform("zebra", if (zebra) 1f else 0f)
     shader.setFloatUniform("tone", values[0], values[1], values[2], values[3])
     shader.setFloatUniform("color", values[4], values[5], values[6])

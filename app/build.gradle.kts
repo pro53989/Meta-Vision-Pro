@@ -19,6 +19,7 @@ android {
     applicationId = "com.keonyrus.tupovision"
     minSdk = 31
     targetSdk = 36
+    testInstrumentationRunner = "com.keonyrus.tupovision.StudioProbe"
     versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
     versionName = "0.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
 

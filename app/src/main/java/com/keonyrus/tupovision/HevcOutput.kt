@@ -14,6 +14,24 @@ internal class HevcOutput {
   private var synced = false
   private var muxer: MediaMuxer? = null
   private var track = -1
+  private var audioTrack = -1
+  private var audioOrigin = 0L
+  private var audioLast = -1L
+  var audio = false
+  var syncMs = 0
+  var preRoll = 0
+  private val recent = RollingFrames()
+  val positionMs get() = lastUs.coerceAtLeast(0) / 1000
+
+  fun sound(bytes: ByteArray, timeUs: Long) {
+    val writer = muxer ?: return
+    val pts = timeUs - audioOrigin + syncMs * 1000L
+    if (audioTrack < 0 || pts < 0 || pts <= audioLast) return
+    writer.writeSampleData(audioTrack, ByteBuffer.wrap(bytes), MediaCodec.BufferInfo().apply {
+      set(0, bytes.size, pts, 0)
+    })
+    audioLast = pts
+  }
   private var firstUs = 0L
   private var lastUs = -1L
 
@@ -28,11 +46,21 @@ internal class HevcOutput {
     check(destination == null)
     rotate = next
     destination = file
+    if (recent.frames.isNotEmpty()) {
+      val pending = recent.frames.toList()
+      recent.clear()
+      if (!audio) for (item in pending) {
+        frame(item.bytes, item.bytes.size, item.width, item.height, item.pts, false, null, true)
+      }
+    }
   }
 
-  fun frame(data: ByteArray, length: Int, width: Int, height: Int, timeUs: Long, config: Boolean, surface: Surface?) {
+  fun frame(data: ByteArray, length: Int, width: Int, height: Int, timeUs: Long, config: Boolean, surface: Surface?, replay: Boolean = false) {
     val key = headers.scan(data, length) ?: return
     if (config) return
+    if (destination == null && preRoll > 0 && !audio) {
+      recent.add(BufferedFrame(data.copyOf(length), timeUs, key, width, height), preRoll)
+    }
     fun format(): MediaFormat? {
       if (headers.parameters.size != 3 || width <= 0 || height <= 0) return null
       val csd = ByteArrayOutputStream()
@@ -42,7 +70,7 @@ internal class HevcOutput {
       }
     }
 
-    if (muxer != null && key && lastUs >= 0) {
+    if (!replay && muxer != null && key && lastUs >= 0) {
       val next = rotate
       val file = next?.invoke(key, timeUs - firstUs)
       if (file != null) {
@@ -56,6 +84,10 @@ internal class HevcOutput {
         val writer = MediaMuxer(staging(target).absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         muxer = writer
         track = writer.addTrack(videoFormat)
+        if (audio) {
+          audioTrack = writer.addTrack(SessionMic.format(true))
+          audioOrigin = android.os.SystemClock.elapsedRealtimeNanos()/1000
+        }
         writer.start()
         firstUs = timeUs
       }
@@ -119,6 +151,8 @@ internal class HevcOutput {
     muxer = null
     destination = null
     written = 0
+    audioTrack = -1
+    audioLast = -1L
     rotate = null
     lastUs = -1L
     val temporary = staging(target)

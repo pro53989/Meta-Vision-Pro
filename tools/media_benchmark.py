@@ -100,7 +100,7 @@ def enhance(source: Path, directory: Path) -> None:
     print(json.dumps({"encoder": codec[1], "file": str(destination), "video": report["video"]}, indent=2))
 
 
-PRESETS = ("original", "low-light-pro", "cinema-hdr", "pro-log", "cinema-4k")
+PRESETS = ("original", "steady-color", "auto-light", "low-light-pro", "cinema-hdr", "pro-log", "cinema-4k")
 
 
 def preserve(source: Path, directory: Path) -> Path:
@@ -134,7 +134,42 @@ def scene_lift(source: Path, transform: str) -> float:
     return max(0.0, min(0.22, (95 - sorted(levels)[len(levels) // 2]) / 300))
 
 
+def steady_commands(source: Path, script: Path, preview: bool) -> None:
+    """Bounded channel gains for a relatively fixed subject, resetting on major cuts."""
+    import numpy as np
+    command = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(source),
+               *(["-t", "8"] if preview else []), "-an", "-vf",
+               "fps=6,scale=80:48:flags=area,format=rgb24", "-f", "rawvideo", "-"]
+    reference = previous = None
+    gain = np.ones(3)
+    samples = 0
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as decoder, script.open("w", encoding="ascii") as out:
+        assert decoder.stdout
+        while data := decoder.stdout.read(80 * 48 * 3):
+            rgb = np.frombuffer(data, dtype=np.uint8).reshape(-1, 3).astype(float)
+            usable = rgb[(rgb.min(axis=1) > 12) & (rgb.max(axis=1) < 242)]
+            if len(usable) < 192:
+                reference = None
+                gain = np.ones(3)
+            else:
+                center = np.mean(usable, axis=0)
+                if reference is None or previous is None or np.mean(abs(rgb - previous)) > 46:
+                    reference = center
+                    gain = np.ones(3)
+                desired = np.clip(reference / np.maximum(center, 12), .78, 1.28)
+                # Keep bright channels from being amplified into clipping.
+                limit = 252 / np.maximum(np.percentile(rgb, 99.5, axis=0), 1)
+                gain = np.minimum(.65 * gain + .35 * desired, np.maximum(1, limit))
+            previous = rgb
+            commands = [f"colorchannelmixer {k} {v:.6f}" for k, v in zip(("rr", "gg", "bb"), gain)]
+            out.write(f"{samples/6:.6f} " + ", ".join(commands) + ";\n")
+            samples += 1
+        if decoder.wait() or not samples:
+            raise ValueError("No usable color measurements")
+
+
 def render(source: Path, directory: Path, preset: str, preview: bool) -> Path:
+    source, directory = source.resolve(), directory.resolve()
     if preset == "original":
         return preserve(source, directory)
     video = probe(source)["video"]
@@ -159,7 +194,7 @@ def render(source: Path, directory: Path, preset: str, preview: bool) -> Path:
         return target
     if preset == "cinema-hdr" and not hlg:
         raise ValueError("Cinema HDR needs a Rec.2100 HLG original")
-    output_hlg = hlg and preset != "low-light-pro"
+    output_hlg = hlg and preset not in ("low-light-pro", "auto-light")
     matrix, primaries, transfer = ("bt2020nc", "bt2020", "arib-std-b67") if output_hlg else ("bt709", "bt709", "bt709")
     transform = (
         f"libplacebo=colorspace={matrix}:color_primaries={primaries}:color_trc={transfer}"
@@ -170,8 +205,10 @@ def render(source: Path, directory: Path, preset: str, preview: bool) -> Path:
         factor = 3840 / max(width, height)
         transform += f":w={round(width * factor / 2) * 2}:h={round(height * factor / 2) * 2}:upscaler=ewa_lanczos"
     filters = ["format=yuv420p10le", "hqdn3d=1.8:1.4:4:3", transform, "format=yuv420p10le"]
-    if preset == "low-light-pro":
+    if preset in ("low-light-pro", "auto-light"):
         lift = scene_lift(source, transform)
+        if preset == "auto-light" and lift < .035:
+            return preserve(source, directory)
         # Raise lower midtones while anchoring legal black and tapering to zero at highlights.
         x = "clip((val-64)/876,0,1)"
         chroma_gain = 1 + min(0.10, lift / 2)
@@ -186,6 +223,11 @@ def render(source: Path, directory: Path, preset: str, preview: bool) -> Path:
     before = digest(source)
     with tempfile.TemporaryDirectory(dir=directory) as temp:
         staged = Path(temp) / target.name
+        if preset == "steady-color":
+            steady_commands(source, Path(temp) / "grade.txt", preview)
+            filters = ["zscale=matrix=gbr:range=full", "format=gbrp16le",
+                       "sendcmd=f=grade.txt", "colorchannelmixer",
+                       f"zscale=matrix={matrix}:range=limited", "format=yuv420p10le", "format=p010le"]
         subprocess.run([
             "ffmpeg", "-nostdin", "-v", "error", "-init_hw_device", "vulkan=gpu",
             "-filter_hw_device", "gpu", "-i", str(source), *(["-t", "8"] if preview else []),
@@ -193,7 +235,7 @@ def render(source: Path, directory: Path, preset: str, preview: bool) -> Path:
             "-c:v", "hevc_nvenc", "-profile:v", "main10", "-cq", "19", "-tag:v", "hvc1",
             "-colorspace", matrix, "-color_primaries", primaries, "-color_trc", transfer,
             "-color_range", "tv", "-c:a", "copy", "-movflags", "+faststart", str(staged),
-        ], check=True)
+        ], check=True, cwd=temp)
         report = probe(staged)
         encoded = report["video"]
         assert isinstance(encoded, dict)

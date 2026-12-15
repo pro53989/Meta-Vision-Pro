@@ -181,6 +181,8 @@ class MainActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
+    CameraMode.visibleAgain()
+    CameraMode.syncFolder()
     Engine.refreshEnvironment()
   }
 

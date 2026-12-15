@@ -14,7 +14,7 @@ import kotlinx.coroutines.*
 
 internal enum class RingAction(val label: String) {
   PHOTO("Photo"), VIDEO("Toggle recording"), GEMINI("Gemini"), FULL_PHOTO("Full photo · idle"),
-  START("Start recording"), STOP("Stop recording"), SPLIT("New clip"), CANCEL("Cancel timer"), CLOSE("Close preview"), NONE("Off"),
+  START("Start recording"), STOP("Stop recording"), MARK("Bookmark"), SPLIT("New clip"), CANCEL("Cancel timer"), CLOSE("Close preview"), NONE("Off"),
 }
 
 internal class RingControls(private val context: MainActivity) {
@@ -145,6 +145,7 @@ internal class RingControls(private val context: MainActivity) {
       RingAction.VIDEO -> CameraMode.toggleRecording(context)
       RingAction.START -> if (!CameraMode.recording) CameraMode.toggleRecording(context)
       RingAction.STOP -> if (CameraMode.recording) CameraMode.toggleRecording(context)
+      RingAction.MARK -> CameraMode.mark()
       RingAction.SPLIT -> CameraMode.splitClip()
       RingAction.CANCEL -> CameraMode.cancelTimer()
       RingAction.CLOSE -> CameraMode.stop()

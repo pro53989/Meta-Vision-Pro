@@ -21,3 +21,9 @@ local.properties
 
 # Local Python bytecode
 __pycache__/
+
+# Local Vanta Lens pairing credentials
+pair.json
+lens-wifi.json
+private.pem
+public.pem

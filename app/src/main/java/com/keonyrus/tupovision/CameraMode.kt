@@ -12,6 +12,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -27,6 +30,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -50,6 +56,82 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
 internal object CameraMode {
+  lateinit var app: android.app.Application
+  private val mic = SessionMic()
+  private var previewOptions: CameraOptions? = null
+  var micActive by mutableStateOf(false)
+    private set
+  var micLevel by mutableIntStateOf(0)
+    private set
+  var micLabel by mutableStateOf("")
+    private set
+  var hidden = false
+  private var background = false
+  private var kbps = 0L
+  private var whistleMode = 0
+  var lastMark by mutableStateOf("")
+    private set
+  var burstRemaining by mutableIntStateOf(0)
+    private set
+
+  fun visibleAgain() {
+    hidden = false
+    if (recording && !micActive && whistleMode != 0 && !output.audio) configureInput()
+  }
+
+  fun backgroundDenied() {
+    background = false
+    status = "Keep camera open · background service unavailable"
+    if (hidden) stop(status)
+  }
+
+  fun mark() {
+    val file = output.destination ?: return
+    if (output.written <= 0) return
+    val prefs = app.getSharedPreferences("bookmarks", 0)
+    val ms = output.positionMs
+    val stamps = prefs.getStringSet(file.name, emptySet()).orEmpty() + ms.toString()
+    prefs.edit().putStringSet(file.name, stamps).apply()
+    lastMark = "★ %d:%02d · %d".format(ms/60000, ms/1000%60, stamps.size)
+  }
+
+  fun prepare(options: CameraOptions) {
+    previewOptions = options
+    if (active && !recording) configureInput()
+  }
+
+  private fun configureInput() {
+    val options = previewOptions ?: return
+    whistleMode = options.value("whistle")
+    if (!recording) output.audio = options.enabled("sound")
+    output.syncMs = options.value("sync")
+    output.preRoll = if (output.audio) 0 else options.value("buffer")
+    micActive = whistleMode != 0 || output.audio
+    micLabel = when {
+      !micActive -> ""
+      whistleMode == 1 -> "Whistle test · listening"
+      whistleMode > 1 -> "Whistle control on"
+      else -> "Phone mic"
+    }
+    mic.start(app, whistleMode != 0, options.value("sensitivity", 850), output.audio,
+      meter = { micLevel = it },
+      trigger = {
+        if (streaming && !hidden) {
+          when (whistleMode) {
+            1 -> micLabel = "Whistle detected · test only"
+            2 -> toggleRecording(app)
+            3 -> if (recording) toggleRecording(app) else photo(app)
+          }
+        }
+      },
+      packet = { data, pts -> output.sound(data, pts) },
+      error = {
+        micActive = false
+        output.audio = false
+        micLabel = "Mic unavailable · video only"
+      })
+  }
+
   var active by mutableStateOf(false)
     private set
   var streaming by mutableStateOf(false)
@@ -191,24 +273,53 @@ internal object CameraMode {
   var importProgress by mutableStateOf("")
     private set
 
-  fun importNative(context: Context, uris: List<android.net.Uri>) {
+  fun recoverClips() {
+    val started = System.currentTimeMillis()
+    scope.launch {
+      val recovered = withContext(Dispatchers.IO) { NativeMedia.recover(app, started) }
+      if (recovered > 0) {
+        libraryRevision++
+        if (!active) status = "Recovered $recovered completed clips"
+      }
+    }
+  }
+
+  fun syncFolder() {
+    val tree = NativeMedia.folder(app) ?: return
+    if (active || importProgress.isNotEmpty()) return
+    scope.launch {
+      importProgress = "Checking folder…"
+      val batch = try {
+        withContext(Dispatchers.IO) { NativeMedia.scan(app, tree) }
+      } catch (_: Exception) {
+        status = "Folder unavailable · choose it again"
+        emptyList()
+      } finally { importProgress = "" }
+      if (batch.isNotEmpty() && !active && NativeMedia.folder(app) == tree)
+        importNative(app, batch.map { it.first }, batch.toMap(), tree)
+    }
+  }
+
+  fun importNative(context: Context, uris: List<android.net.Uri>,
+      ids: Map<android.net.Uri, String> = emptyMap(), tree: android.net.Uri? = null) {
     if (importProgress.isNotEmpty()) return
     scope.launch {
       var saved = 0
       var failure: String? = null
       try {
         for ((index, uri) in uris.withIndex()) {
+          if (tree != null && (NativeMedia.folder(context) != tree || active)) break
           importProgress = "Importing ${index + 1} of ${uris.size}"
           try {
-            withContext(Dispatchers.IO) { NativeMedia.import(context, uri) }
-            saved++
+            if (withContext(Dispatchers.IO) { NativeMedia.import(context, uri) } != null) saved++
+            ids[uri]?.let { NativeMedia.seen(context, it) }
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {
             failure = e.message ?: "Could not read original"
           }
         }
-        status = "Imported $saved of ${uris.size}" + (failure?.let { " · $it" } ?: "")
+        status = "Imported $saved of ${uris.size} · duplicates skipped" + (failure?.let { " · $it" } ?: "")
       } finally {
         importProgress = ""
         libraryRevision++
@@ -228,6 +339,7 @@ internal object CameraMode {
         .fold(onSuccess = { it.stream }, onFailure = { error, _ -> stop(error.description); null })
         ?: return@coroutineScope
     stream = video
+    configureInput()
     launch(start = CoroutineStart.UNDISPATCHED) {
       video.errorStream.collect { status = it.description }
     }
@@ -258,6 +370,7 @@ internal object CameraMode {
         val elapsed = now - windowStart
         if (elapsed >= 1000) {
           if (frame.width > 0 && frame.height > 0) aspect = frame.width.toFloat() / frame.height
+          kbps = bytes * 8 / elapsed
           metrics = "${frame.width} × ${frame.height}   ${frames * 1000 / elapsed} fps   ${bytes * 8 / elapsed} kb/s HEVC"
           Log.i("MvpCamera", metrics)
           frames = 0
@@ -276,11 +389,28 @@ internal object CameraMode {
   }
 
   fun stopIfStreaming() {
+    hidden = true
+    cancelTimer()
+    if (recording && background && RecordingService.active) {
+      if (!output.audio && micActive) {
+        mic.stop()
+        micActive = false
+        micLabel = ""
+      }
+      return
+    }
     if (session != null || (active && !awaitingConsent)) stop()
   }
 
   fun stop(message: String = "Preview closed") {
     cancelTimer()
+    mic.stop()
+    micActive = false
+    micLabel = ""
+    micLevel = 0
+    kbps = 0
+    if (background) RecordingService.end(app)
+    background = false
     monitor?.cancel()
     skipPreview = false
     splitPending = false
@@ -319,27 +449,42 @@ internal object CameraMode {
     timer?.cancel()
     timer = null
     countdown = 0
+    burstRemaining = 0
   }
 
   fun photo(context: Context) {
-    if (!streaming || shooting || countdown > 0) return
+    if (!streaming || shooting || timer?.isActive == true || hidden) return
     val app = context.applicationContext
-    val seconds = CameraOptions(app).value("delay")
+    val prefs = CameraOptions(app)
+    val seconds = prefs.value("delay")
+    val count = prefs.value("burst", 1)
+    val interval = prefs.value("interval", 1)
     timer = scope.launch {
       for (second in seconds downTo 1) {
         countdown = second
         delay(1000)
       }
       countdown = 0
-      capture(app)
+      try {
+        repeat(count) { i ->
+          if (!streaming || hidden || app.filesDir.usableSpace <= prefs.policy.reserveMiB * 1048576L) {
+            status = "Sequence stopped · check stream and storage"
+            return@launch
+          }
+          burstRemaining = count - i
+          if (!capture(app)) return@launch
+          if (i + 1 < count) delay(interval * 1000L)
+        }
+      } finally { burstRemaining = 0 }
     }
   }
 
-  private fun capture(context: Context) {
-    val video = stream ?: return
-    if (!streaming || shooting) return
+  private suspend fun capture(context: Context): Boolean {
+    val video = stream ?: return false
+    if (!streaming || shooting) return false
     shooting = true
-    scope.launch {
+    var saved = false
+    run {
       try {
         withTimeout(12_000) {
           video.capturePhoto().onSuccess { photo ->
@@ -358,7 +503,8 @@ internal object CameraMode {
               target
             }
             libraryRevision++
-            status = "Saved ${file.name}"
+            saved = true
+            status = "Photo saved"
           }.onFailure { error, _ -> status = error.description }
         }
       } catch (e: Exception) {
@@ -367,9 +513,12 @@ internal object CameraMode {
         shooting = false
       }
     }
+    return saved
   }
 
   private fun endRecording(reason: String) {
+    if (background) RecordingService.end(app)
+    background = false
     monitor?.cancel()
     recording = false
     skipPreview = false
@@ -377,12 +526,13 @@ internal object CameraMode {
     recordInfo = ""
     val file = output.finish()
     if (file != null) libraryRevision++
-    status = "$reason · " + if (file == null) "No complete clip" else "Saved ${file.name}"
+    status = "$reason · " + if (file == null) "No complete clip" else "Clip saved"
+    if (hidden) stop(status) else if (!micActive && whistleMode != 0) configureInput()
   }
 
   fun toggleRecording(context: Context) {
     if (recording) return endRecording("Stopped")
-    if (!streaming) return
+    if (!streaming || hidden) return
     val app = context.applicationContext
     val options = CameraOptions(app)
     val policy = options.policy
@@ -395,16 +545,21 @@ internal object CameraMode {
           splitPending = false
           val next = mediaFile(app, "mp4")
           clip++
+          lastMark = ""
           libraryRevision++
           next
         } else null
       }
     } catch (e: Exception) {
+      output.finish()
       status = e.message ?: "Cannot open recording"
       return
     }
     recording = true
-    status = "HEVC · video only"
+    lastMark = ""
+    background = options.enabled("background")
+    status = if (output.audio) "HEVC + phone AAC" else "HEVC · video only"
+    if (background) RecordingService.begin(app)
     skipPreview = options.enabled("economy")
     if (skipPreview) output.releaseDecoder()
     monitor = scope.launch {
@@ -424,8 +579,18 @@ internal object CameraMode {
           break
         }
         val clock = "%02d:%02d".format(elapsed / 60000, elapsed / 1000 % 60)
+        val thermal = app.getSystemService(android.os.PowerManager::class.java).currentThermalStatus
+        if (thermal >= android.os.PowerManager.THERMAL_STATUS_CRITICAL) {
+          endRecording("Critical phone temperature")
+          break
+        }
+        val battery = app.getSystemService(android.os.BatteryManager::class.java)
+            .getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val budget = available - policy.reserveMiB * 1048576L
+        val minutes = if (kbps > 0) budget * 8 / ((kbps + if (output.audio) 48 else 0) * 60000) else -1
+        val left = if (thermal >= android.os.PowerManager.THERMAL_STATUS_SEVERE) "Phone hot" else if (minutes >= 0) "~$minutes min storage" else "${available/1048576} MiB free"
         recordInfo = if (bytes == 0L) "Waiting for keyframe · $clock"
-          else "REC $clock · Clip $clip · ${bytes / 1024} KiB · ${available / 1048576} MiB free"
+          else "REC $clock · Clip $clip · $battery% phone\n$left"
         delay(500)
       }
     }
@@ -490,11 +655,48 @@ internal fun CameraScreen(
   }
   val focus = remember { FocusRequester() }
   val grade = remember { PreviewGrade(options) }
+  var texture by remember { mutableStateOf<TextureView?>(null) }
+  var histogram by remember { mutableStateOf(IntArray(32)) }
+  val sampling = CameraMode.streaming && !(CameraMode.recording && options.enabled("economy")) &&
+      (options.enabled("histogram") || options.enabled("steady"))
+  LaunchedEffect(texture, sampling, options.enabled("steady")) {
+    grade.resetReference()
+    if (!sampling) return@LaunchedEffect
+    val bitmap = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
+    val pixels = IntArray(64*48)
+    try {
+      while (isActive) {
+        delay(330)
+        val viewfinder = texture ?: continue
+        if (CameraMode.hidden || !viewfinder.isAvailable) continue
+        if (runCatching { viewfinder.getBitmap(bitmap) }.getOrNull() == null) continue
+        bitmap.getPixels(pixels, 0, 64, 0, 0, 64, 48)
+        grade.measure(pixels)
+        if (options.enabled("histogram")) {
+          val bins = IntArray(32)
+          for (pixel in pixels) {
+            val y = 54*((pixel shr 16) and 255) + 183*((pixel shr 8) and 255) + 19*(pixel and 255)
+            bins[y shr 11]++
+          }
+          histogram = bins
+        }
+      }
+    } finally { bitmap.recycle() }
+  }
+  var watched by remember { mutableStateOf(NativeMedia.folder(context) != null) }
+  val folderPicker = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+    if (uri != null) runCatching {
+      NativeMedia.watch(context, uri)
+      watched = true
+      CameraMode.syncFolder()
+    }.onFailure { android.widget.Toast.makeText(context, "Folder permission unavailable", android.widget.Toast.LENGTH_LONG).show() }
+  }
   val importMedia = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
     if (uris.isNotEmpty()) CameraMode.importNative(context.applicationContext, uris.distinct())
   }
   LaunchedEffect(focus) {
     focus.requestFocus()
+    CameraMode.prepare(options)
     // Only the deliberate Home preview shortcut starts a camera. Never on reconnect or resume.
     if (startPreview && registered && bluetoothGranted && connectionError == null) {
       CameraMode.start(quality, fps, request)
@@ -523,6 +725,7 @@ internal fun CameraScreen(
           Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp),
               verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(CameraMode.recordInfo, Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.labelMedium)
+            TextButton(modifier = Modifier.widthIn(min = 48.dp), contentPadding = PaddingValues(4.dp), onClick = CameraMode::mark) { Text("Mark") }
             TextButton(enabled = !CameraMode.splitPending, onClick = CameraMode::splitClip) {
               Text(if (CameraMode.splitPending) "Splitting…" else "Split")
             }
@@ -541,17 +744,27 @@ internal fun CameraScreen(
       Row(verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = { leave(onBack) }) { Text("‹ Home") }
         Spacer(Modifier.weight(1f))
-        Text("${quality.name}  /  $fps FPS  /  VIDEO ONLY", style = MaterialTheme.typography.labelMedium,
+        val audio = when {
+          options.enabled("sound") -> "MIC"
+          options.value("whistle") > 0 -> "WHISTLE"
+          else -> "SILENT"
+        }
+        Text("${quality.name}  /  $fps FPS  /  $audio", style = MaterialTheme.typography.labelMedium,
             fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
       }
       BoxWithConstraints(
-          Modifier.fillMaxWidth().height(350.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black),
+          Modifier.fillMaxWidth().height(350.dp).clip(RoundedCornerShape(20.dp))
+              .background(Color.Black).border(1.dp, Color(0xFF282E32), RoundedCornerShape(20.dp)),
           contentAlignment = Alignment.Center,
       ) {
         val previewWidth = minOf(maxWidth, maxHeight * CameraMode.aspect)
         AndroidView(
           factory = { viewContext ->
             TextureView(viewContext).apply {
+              texture = this
+              addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                grade.apply(this, options.enabled("zebra"))
+              }
               surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 private var surface: Surface? = null
                 override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
@@ -573,6 +786,14 @@ internal fun CameraScreen(
         )
         if (!CameraMode.streaming && !CameraMode.recording) {
           StandbyFinder(if (CameraMode.active) "CONNECTING" else "STANDBY")
+          Canvas(Modifier.matchParentSize().padding(20.dp)) {
+            val mark = Color(0xFF525C64)
+            val edge = 15.dp.toPx()
+            for (x in listOf(0f, size.width)) for (y in listOf(0f, size.height)) {
+              drawLine(mark, Offset(x,y), Offset(if (x == 0f) edge else x-edge,y), 1.dp.toPx())
+              drawLine(mark, Offset(x,y), Offset(x,if (y == 0f) edge else y-edge), 1.dp.toPx())
+            }
+          }
         } else if (CameraMode.recording && options.enabled("economy")) {
           Box(Modifier.matchParentSize().background(Color.Black), contentAlignment = Alignment.Center) {
             Text("Video preview paused")
@@ -592,15 +813,36 @@ internal fun CameraScreen(
                 style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
           }
         }
+        if (sampling && options.enabled("histogram")) {
+          Canvas(Modifier.align(Alignment.BottomStart).padding(8.dp).size(110.dp, 48.dp).background(Color(0x98000000))) {
+            val step = size.width / histogram.size
+            val peak = histogram.maxOrNull()?.coerceAtLeast(1) ?: 1
+            histogram.forEachIndexed { i, v ->
+              val x = step * (i + .5f)
+              drawLine(Accent, Offset(x,size.height), Offset(x,size.height*(1f-v.toFloat()/peak)), step*.85f)
+            }
+          }
+        }
+        if (CameraMode.burstRemaining > 1) Text("${CameraMode.burstRemaining} left",
+            Modifier.align(Alignment.BottomEnd).background(Color.Black).padding(6.dp))
         if (CameraMode.countdown > 0) Text(CameraMode.countdown.toString(), style = MaterialTheme.typography.displayLarge)
         if (CameraMode.recording) Text(if (CameraMode.recordInfo.startsWith("REC")) "● REC" else "ARMED",
             Modifier.align(Alignment.TopCenter).background(Color(0xFF990E27)).padding(6.dp),
             color = Color.White, style = MaterialTheme.typography.labelMedium)
       }
+      if (!CameraMode.recording && CameraMode.streaming && options.value("buffer") > 0 && !options.enabled("sound"))
+        Text("Pre-record active · up to ${options.value("buffer")}s", style = MaterialTheme.typography.labelMedium, color = Accent)
+      if (CameraMode.micLabel.isNotEmpty()) {
+        Text(CameraMode.micLabel, color = Accent, style = MaterialTheme.typography.labelMedium)
+        LinearProgressIndicator(progress = { CameraMode.micLevel / 100f }, modifier = Modifier.fillMaxWidth())
+      }
+      if (CameraMode.recording && CameraMode.lastMark.isNotEmpty()) Text(CameraMode.lastMark, color = Accent)
       if (options.enabled("metrics", true) && CameraMode.active && CameraMode.metrics.isNotEmpty())
         Text(CameraMode.metrics, color = Accent, style = MaterialTheme.typography.labelMedium,
             fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
-      Text(if (!CameraMode.active && CameraMode.status == "Ready") "Tap Preview to connect your glasses" else CameraMode.status, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+      Text(if (!CameraMode.active && CameraMode.status == "Ready") "Preview for video   ·   Full photo for stills" else CameraMode.status,
+          Modifier.align(Alignment.CenterHorizontally), maxLines = 2, color = MaterialTheme.colorScheme.onSurfaceVariant,
+          style = MaterialTheme.typography.bodySmall, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
       if (registered && !linkedDevice && !CameraMode.streaming) {
         Text("Linked · Waiting for glasses. Check Bluetooth and put them on.", style = MaterialTheme.typography.bodySmall)
       }
@@ -613,30 +855,56 @@ internal fun CameraScreen(
         !bluetoothGranted -> Button(onClick = onPermissions) { Text("Allow Bluetooth access") }
         connectionError != null -> Button(onClick = Engine::refreshEnvironment) { Text("Retry connection") }
         !registered -> Button(onClick = onRegister) { Text("Link glasses through Meta AI") }
-        else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedButton(modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp), onClick = {
-            if (CameraMode.active) leave { CameraMode.stop() } else CameraMode.start(quality, fps, request)
-          }) { Text(if (CameraMode.active) "Close" else "Preview") }
-          Button(modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp), enabled = CameraMode.streaming, onClick = {
-            if (CameraMode.countdown > 0) CameraMode.cancelTimer() else CameraMode.photo(context)
-          }) { Text(if (CameraMode.countdown > 0) "Cancel" else "Photo") }
-          Button(modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp),
-              colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6864), contentColor = Color.Black),
-              enabled = CameraMode.streaming || CameraMode.recording, onClick = { CameraMode.toggleRecording(context) }) {
-            Text(if (CameraMode.recording) "Stop REC" else "REC")
+        else -> {
+          val cancel = CameraMode.countdown > 0 || CameraMode.burstRemaining > 0
+          Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly,
+              verticalAlignment = Alignment.CenterVertically) {
+            CaptureKey(if (CameraMode.active) "Close" else "Preview", 0, true, CameraMode.active) {
+              if (CameraMode.active) leave { CameraMode.stop() } else CameraMode.start(quality, fps, request)
+            }
+            CaptureKey(when {
+              cancel -> "Cancel"
+              !CameraMode.active -> "Full photo"
+              else -> "Photo"
+            }, 1, !CameraMode.active || CameraMode.streaming, cancel) {
+              when {
+                cancel -> CameraMode.cancelTimer()
+                !CameraMode.active -> CameraMode.start(quality, fps, request, fullPhotoContext = context.applicationContext)
+                else -> CameraMode.photo(context)
+              }
+            }
+            CaptureKey(if (CameraMode.recording) "Stop" else "Record", 2,
+                CameraMode.streaming || CameraMode.recording, CameraMode.recording) {
+              CameraMode.toggleRecording(context)
+            }
           }
         }
       }
       CameraSettings(options, ring, grade)
-      TextButton(enabled = !CameraMode.active && CameraMode.importProgress.isEmpty(), onClick = { importMedia.launch(arrayOf("video/*", "image/*")) }) {
-        Text(CameraMode.importProgress.ifEmpty { "Import photos & videos" })
+      if (!CameraMode.active) {
+        var libraryOptions by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          OutlinedButton(onClick = { libraryOptions = !libraryOptions },
+              modifier = Modifier.weight(1f), contentPadding = PaddingValues(8.dp)) {
+            Text(if (libraryOptions) "Hide import" else "Native import")
+          }
+          OutlinedButton(onClick = { showLibrary = true }, modifier = Modifier.weight(1f)) { Text("Originals") }
+        }
+        if (libraryOptions) {
+          OptionSwitch("Auto-import folder", "Copy photos and videos in the chosen folder when Vanta Lens resumes. Select only your Meta media folder. Originals stay in place.", watched) {
+            if (it) folderPicker.launch(null) else {
+              NativeMedia.watch(context, null)
+              watched = false
+            }
+          }
+          if (watched) TextButton(onClick = CameraMode::syncFolder) { Text("Check folder now") }
+
+          TextButton(enabled = CameraMode.importProgress.isEmpty(), onClick = {
+            importMedia.launch(arrayOf("video/*", "image/*"))
+          }) { Text("Import photos & videos") }
+        }
       }
-      if (bluetoothGranted && registered) {
-        TextButton(enabled = !CameraMode.active, onClick = {
-          CameraMode.start(quality, fps, request, fullPhotoContext = context.applicationContext)
-        }) { Text("Full-resolution photo · experimental") }
-      }
-      TextButton(enabled = !CameraMode.active, onClick = { showLibrary = true }) { Text("Originals library") }
+      if (CameraMode.importProgress.isNotEmpty()) Text(CameraMode.importProgress)
     }
   }
   if (showLibrary) {
@@ -649,5 +917,30 @@ internal fun CameraScreen(
           exportMedia.launch(file.name)
         },
     )
+  }
+}
+
+@Composable
+private fun RowScope.CaptureKey(label: String, type: Int, enabled: Boolean, active: Boolean, action: () -> Unit) {
+  val color = when (type) {
+    0 -> Accent
+    1 -> Color.White
+    else -> Color(0xFFFF5C53)
+  }.copy(alpha = if (enabled) 1f else .38f)
+  Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+      .clickable(enabled = enabled, role = Role.Button, onClick = action).padding(vertical = 6.dp),
+      horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+      val diameter = if (type == 1) 64.dp else 52.dp
+      Box(Modifier.size(diameter).border(2.dp, color, CircleShape), contentAlignment = Alignment.Center) {
+        if (type == 0 && !active) Canvas(Modifier.size(24.dp)) {
+          drawCircle(color, radius = size.width*.45f, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+          drawCircle(color, radius = size.width*.18f)
+        } else Box(Modifier.size(if (active) 20.dp else diameter-12.dp)
+            .background(color, if (active) RoundedCornerShape(4.dp) else CircleShape))
+      }
+    }
+    Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = color,
+        letterSpacing = .35.sp)
   }
 }

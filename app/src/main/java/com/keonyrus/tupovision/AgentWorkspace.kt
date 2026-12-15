@@ -276,6 +276,8 @@ internal fun AgentWorkspaceScreen(context: Context, initialMedia: Uri?, onBack: 
       val video = sourceName.substringAfterLast('.') in setOf("mp4", "mov", "mkv", "webm")
       if (video && availablePresets != null) {
         val labels = mapOf(
+            "steady-color" to "Steady Color · exposure + WB",
+            "auto-light" to "Auto Low Light",
             "low-light-pro" to "Low Light Pro",
             "cinema-hdr" to "Cinema HDR",
             "pro-log" to "Prepare for Resolve",
@@ -299,7 +301,11 @@ internal fun AgentWorkspaceScreen(context: Context, initialMedia: Uri?, onBack: 
         AlertDialog(
             onDismissRequest = { presetToApprove = null },
             title = { Text(label) },
-            text = { Text("Run this preset on the PC using a copy of your original?") },
+            text = { Text(when (id) {
+              "steady-color" -> "Reduce exposure and color shifts in a separate copy. Best with steady framing. Scene changes can affect the result."
+              "auto-light" -> "Measure the opening scene. Dark clips get an SDR low-light copy. Other clips return unchanged."
+              else -> "Run this preset on the PC using a copy of your original?"
+            }) },
             confirmButton = {
               TextButton(enabled = ready, onClick = {
                 presetToApprove = null

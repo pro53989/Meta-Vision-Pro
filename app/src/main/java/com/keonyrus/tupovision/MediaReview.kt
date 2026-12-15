@@ -156,6 +156,11 @@ private fun OriginalActions(file: File, process: (android.net.Uri) -> Unit) {
   var saving by remember { mutableStateOf(false) }
   var saved by remember { mutableStateOf(false) }
   var message by remember { mutableStateOf("") }
+  val marks = remember(file) {
+    context.getSharedPreferences("bookmarks", 0).getStringSet(file.name, emptySet()).orEmpty()
+        .mapNotNull { it.toLongOrNull() }.sorted()
+  }
+  if (marks.isNotEmpty()) Text("Bookmarks · " + marks.joinToString { "%d:%02d".format(it/60000, it/1000%60) })
   val uri = remember(file) { FileProvider.getUriForFile(context, context.packageName + ".originals", file) }
   Row {
     TextButton(enabled = !saving && !saved, onClick = {
@@ -179,6 +184,7 @@ private fun OriginalActions(file: File, process: (android.net.Uri) -> Unit) {
     }) { Text("Share") }
   }
   if (file.extension.lowercase() in setOf("mp4", "mov", "mkv", "webm", "heic", "heif", "jpg", "jpeg", "png", "webp")) {
+    WifiAction(file)
     androidx.compose.material3.Button(onClick = { process(uri) }, modifier = Modifier.fillMaxWidth()) {
       Text("Open in AI Workspace")
     }
