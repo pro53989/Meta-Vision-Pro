@@ -93,13 +93,15 @@ class MainActivity : ComponentActivity() {
   private var cameraOpen by mutableStateOf(false)
   private var previewRequested = false
   private var workspaceOpen by mutableStateOf(false)
+  private var selectedOriginal: Uri? = null
+  private var libraryRequested = false
   private val ring by lazy { RingControls(this) }
 
   override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean =
-      (cameraOpen && ring.handle(event)) || super.onKeyDown(keyCode, event)
+      (cameraOpen && !workspaceOpen && ring.handle(event)) || super.onKeyDown(keyCode, event)
 
   override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean =
-      (cameraOpen && ring.handle(event)) || super.onKeyUp(keyCode, event)
+      (cameraOpen && !workspaceOpen && ring.handle(event)) || super.onKeyUp(keyCode, event)
 
   override fun onPause() {
     ring.cancel()
@@ -132,7 +134,10 @@ class MainActivity : ComponentActivity() {
       val state by Engine.state.collectAsStateWithLifecycle()
       MaterialTheme(colorScheme = LensColors) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-          if (workspaceOpen) AgentWorkspaceScreen(this) { workspaceOpen = false }
+          if (workspaceOpen) AgentWorkspaceScreen(this, selectedOriginal) {
+            workspaceOpen = false
+            selectedOriginal = null
+          }
           else if (cameraOpen) CameraScreen(
               context = this,
               registered = state.registered,
@@ -140,6 +145,14 @@ class MainActivity : ComponentActivity() {
               connectionError = state.connectionError,
               linkedDevice = state.hasActiveDevice,
               startPreview = previewRequested,
+              openLibrary = libraryRequested,
+              onProcess = { uri ->
+                ring.cancel()
+                selectedOriginal = uri
+                libraryRequested = true
+                previewRequested = false
+                workspaceOpen = true
+              },
               onPermissions = { androidPermissions.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT)) },
               onRegister = { Engine.register(this) },
               onBack = { ring.cancel(); cameraOpen = false },
@@ -153,8 +166,9 @@ class MainActivity : ComponentActivity() {
               onUnregister = { Engine.unregister(this) },
               onSignIn = { Engine.signIn(this) },
               onStart = { Engine.start(::requestWearablesPermission) },
-              onCamera = { previewRequested = false; cameraOpen = true },
-              onPreview = { previewRequested = true; cameraOpen = true },
+              onCamera = { libraryRequested = false; previewRequested = false; cameraOpen = true },
+              onLibrary = { libraryRequested = true; previewRequested = false; cameraOpen = true },
+              onPreview = { libraryRequested = false; previewRequested = true; cameraOpen = true },
               onBluetooth = { androidPermissions.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT)) },
               onWorkspace = { workspaceOpen = true },
               onCopyLog = ::copyLog,
@@ -208,6 +222,7 @@ private fun Screen(
     onSignIn: () -> Unit,
     onStart: () -> Unit,
     onCamera: () -> Unit,
+    onLibrary: () -> Unit,
     onPreview: () -> Unit,
     onBluetooth: () -> Unit,
     onWorkspace: () -> Unit,
@@ -231,7 +246,7 @@ private fun Screen(
       state.hasActiveDevice -> "Live preview" to onPreview
       else -> "Connect & preview" to onPreview
     }
-    LensDashboard(state.hasActiveDevice, state.registered, onCamera, onWorkspace, label, action)
+    LensDashboard(state.hasActiveDevice, state.registered, onCamera, onWorkspace, label, action, onLibrary)
     state.connectionError?.let { Text(it, color = Warning) }
 
     val error = state.error

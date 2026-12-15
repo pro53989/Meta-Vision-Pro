@@ -113,9 +113,9 @@ internal object AgentJobs {
 }
 
 @Composable
-internal fun AgentWorkspaceScreen(context: Context, onBack: () -> Unit) {
+internal fun AgentWorkspaceScreen(context: Context, initialMedia: Uri?, onBack: () -> Unit) {
   BackHandler(onBack = onBack)
-  var media by remember { mutableStateOf<Uri?>(null) }
+  var media by remember { mutableStateOf(initialMedia) }
   var instructions by remember { mutableStateOf("") }
   var job by remember { mutableStateOf<File?>(null) }
   var jobs by remember { mutableStateOf<List<File>>(emptyList()) }
@@ -199,7 +199,10 @@ internal fun AgentWorkspaceScreen(context: Context, onBack: () -> Unit) {
     if (message.isNotBlank()) Text(message)
 
     if (job == null) {
-      OutlinedButton(onClick = {
+      if (media != null && media == initialMedia) {
+        Text("Camera original selected · ${media?.lastPathSegment?.substringAfterLast('.')?.uppercase()}", color = Accent)
+      }
+      OutlinedButton(enabled = !pending, onClick = {
         gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
       }) { Text(if (media == null) "Choose photo or video" else "Change selected media") }
       OutlinedTextField(
@@ -231,7 +234,7 @@ internal fun AgentWorkspaceScreen(context: Context, onBack: () -> Unit) {
           }
         }
       }) { Text("Queue for PC") }
-      if (jobs.isNotEmpty()) {
+      if (!pending && jobs.isNotEmpty()) {
         Text("Processing history", style = MaterialTheme.typography.titleMedium)
         jobs.forEach { saved ->
           val task = remember(saved) { AgentJobs.json(File(saved, "task.json")) }

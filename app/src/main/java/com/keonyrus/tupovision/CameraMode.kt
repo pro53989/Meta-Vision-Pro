@@ -9,7 +9,7 @@ import android.graphics.SurfaceTexture
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -175,7 +175,7 @@ internal object CameraMode {
           "image/png" -> "png"
           else -> error("The glasses returned an unrecognized photo format")
         }
-        mediaFile(context, extension).also { it.writeBytes(data.imageData) } to
+        mediaFile(context, extension).also { file -> stageOriginal(file) { it.writeBytes(data.imageData) } } to
             "${options.outWidth} × ${options.outHeight}"
       }
       libraryRevision++
@@ -188,15 +188,30 @@ internal object CameraMode {
     }
   }
 
-  fun importNative(context: Context, uri: android.net.Uri) {
+  var importProgress by mutableStateOf("")
+    private set
+
+  fun importNative(context: Context, uris: List<android.net.Uri>) {
+    if (importProgress.isNotEmpty()) return
     scope.launch {
-      status = "Importing native original"
-      status = try {
-        val original = withContext(Dispatchers.IO) { NativeMedia.import(context, uri) }
+      var saved = 0
+      var failure: String? = null
+      try {
+        for ((index, uri) in uris.withIndex()) {
+          importProgress = "Importing ${index + 1} of ${uris.size}"
+          try {
+            withContext(Dispatchers.IO) { NativeMedia.import(context, uri) }
+            saved++
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            failure = e.message ?: "Could not read original"
+          }
+        }
+        status = "Imported $saved of ${uris.size}" + (failure?.let { " · $it" } ?: "")
+      } finally {
+        importProgress = ""
         libraryRevision++
-        "Imported original · ${original.extension.uppercase()}"
-      } catch (e: Exception) {
-        "Import failed · ${e.message}"
       }
     }
   }
@@ -336,14 +351,11 @@ internal object CameraMode {
             }
             val file = withContext(Dispatchers.IO) {
               val target = mediaFile(context, if (bytes != null) "heic" else "png")
-              try {
-                if (bytes != null) target.writeBytes(bytes)
-                else target.outputStream().use { check((photo as PhotoData.Bitmap).bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-                target
-              } catch (e: Exception) {
-                target.delete()
-                throw e
+              stageOriginal(target) { temp ->
+                if (bytes != null) temp.writeBytes(bytes)
+                else temp.outputStream().use { check((photo as PhotoData.Bitmap).bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
               }
+              target
             }
             libraryRevision++
             status = "Saved ${file.name}"
@@ -450,6 +462,8 @@ internal fun CameraScreen(
     connectionError: String?,
     linkedDevice: Boolean,
     startPreview: Boolean,
+    openLibrary: Boolean,
+    onProcess: (android.net.Uri) -> Unit,
     onPermissions: () -> Unit,
     onRegister: () -> Unit,
     onBack: () -> Unit,
@@ -464,10 +478,10 @@ internal fun CameraScreen(
     if (CameraMode.active && options.enabled("awake", true)) view.keepScreenOn = true
     onDispose { view.keepScreenOn = previous }
   }
-  var showLibrary by remember { mutableStateOf(false) }
+  var showLibrary by remember { mutableStateOf(openLibrary) }
   var selectedFile by remember { mutableStateOf<File?>(null) }
-  val library = remember(CameraMode.libraryRevision, showLibrary) {
-    if (!showLibrary) emptyList() else NativeMedia.list(context)
+  val library by produceState<List<File>?>(null, CameraMode.libraryRevision, showLibrary) {
+    value = if (showLibrary) withContext(Dispatchers.IO) { NativeMedia.list(context) } else null
   }
   val exportMedia = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
     val source = selectedFile
@@ -476,8 +490,8 @@ internal fun CameraScreen(
   }
   val focus = remember { FocusRequester() }
   val grade = remember { PreviewGrade(options) }
-  val importMedia = rememberLauncherForActivityResult(OpenDocument()) { uri ->
-    if (uri != null) CameraMode.importNative(context, uri)
+  val importMedia = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
+    if (uris.isNotEmpty()) CameraMode.importNative(context.applicationContext, uris.distinct())
   }
   LaunchedEffect(focus) {
     focus.requestFocus()
@@ -486,7 +500,22 @@ internal fun CameraScreen(
       CameraMode.start(quality, fps, request)
     }
   }
-  BackHandler(onBack = onBack)
+  var exitAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+  fun leave(action: () -> Unit) {
+    if (CameraMode.recording) exitAction = action else action()
+  }
+  BackHandler { leave(onBack) }
+  if (exitAction != null) {
+    AlertDialog(onDismissRequest = { exitAction = null },
+        title = { Text("Finish recording?") },
+        text = { Text("Closing the camera ends the recording and saves the current clip.") },
+        confirmButton = { TextButton(onClick = {
+          val action = exitAction
+          exitAction = null
+          action?.invoke()
+        }) { Text("Finish & close") } },
+        dismissButton = { TextButton(onClick = { exitAction = null }) { Text("Keep recording") } })
+  }
   DisposableEffect(Unit) { onDispose { CameraMode.stop(); CameraMode.setSurface(null) } }
   Scaffold(
       bottomBar = {
@@ -510,7 +539,7 @@ internal fun CameraScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onBack) { Text("‹ Home") }
+        TextButton(onClick = { leave(onBack) }) { Text("‹ Home") }
         Spacer(Modifier.weight(1f))
         Text("${quality.name}  /  $fps FPS  /  VIDEO ONLY", style = MaterialTheme.typography.labelMedium,
             fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
@@ -586,7 +615,7 @@ internal fun CameraScreen(
         !registered -> Button(onClick = onRegister) { Text("Link glasses through Meta AI") }
         else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           OutlinedButton(modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp), onClick = {
-            if (CameraMode.active) CameraMode.stop() else CameraMode.start(quality, fps, request)
+            if (CameraMode.active) leave { CameraMode.stop() } else CameraMode.start(quality, fps, request)
           }) { Text(if (CameraMode.active) "Close" else "Preview") }
           Button(modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp), enabled = CameraMode.streaming, onClick = {
             if (CameraMode.countdown > 0) CameraMode.cancelTimer() else CameraMode.photo(context)
@@ -599,8 +628,8 @@ internal fun CameraScreen(
         }
       }
       CameraSettings(options, ring, grade)
-      TextButton(enabled = !CameraMode.active, onClick = { importMedia.launch(arrayOf("video/*", "image/*")) }) {
-        Text("Import native media")
+      TextButton(enabled = !CameraMode.active && CameraMode.importProgress.isEmpty(), onClick = { importMedia.launch(arrayOf("video/*", "image/*")) }) {
+        Text(CameraMode.importProgress.ifEmpty { "Import photos & videos" })
       }
       if (bluetoothGranted && registered) {
         TextButton(enabled = !CameraMode.active, onClick = {
@@ -613,7 +642,8 @@ internal fun CameraScreen(
   if (showLibrary) {
     OriginalsGallery(
         files = library,
-        onClose = { showLibrary = false },
+        onProcess = onProcess,
+        onClose = { if (openLibrary) onBack() else showLibrary = false },
         onExport = { file ->
           selectedFile = file
           exportMedia.launch(file.name)

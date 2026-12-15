@@ -21,15 +21,11 @@ internal object NativeMedia {
     val directory = File(context.filesDir, "originals")
     check(directory.isDirectory || directory.mkdirs()) { "Cannot create originals directory" }
     val target = File(directory, "${System.currentTimeMillis()}-${UUID.randomUUID()}.$extension")
-    val staging = File(directory, "${target.name}.partial")
-    try {
-      val bytes = checkNotNull(resolver.openInputStream(uri)) { "Cannot open selected media" }.use { input ->
-        staging.outputStream().use { input.copyTo(it) }
+    stageOriginal(target) { temp ->
+      checkNotNull(resolver.openInputStream(uri)) { "Cannot open selected media" }.use { input ->
+        temp.outputStream().use { input.copyTo(it) }
       }
-      check(bytes > 0 && staging.renameTo(target)) { "Cannot finalize imported original" }
-      return target
-    } finally {
-      staging.delete()
     }
+    return target
   }
 }

@@ -123,7 +123,8 @@ internal class HevcOutput {
     lastUs = -1L
     val temporary = staging(target)
     if (complete && temporary.renameTo(target)) return target
-    temporary.delete()
+    // A failed finalization may still contain recoverable footage.
+    if (temporary.length() == 0L) temporary.delete()
     return null
   }
 }

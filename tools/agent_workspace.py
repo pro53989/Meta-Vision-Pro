@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -150,10 +152,30 @@ class Phone:
                            stdout=stream, stderr=subprocess.PIPE, check=True, timeout=900)
 
     def send(self, path: str, file: Path) -> None:
-        # All path components come from validated IDs or fixed protocol filenames.
-        remote = f"run-as {PACKAGE} sh -c 'cat > {path}.partial && mv {path}.partial {path}'"
-        with file.open("rb") as source:
-            subprocess.run([*self.command, "shell", "-T", remote], stdin=source, check=True, timeout=900)
+        # On Windows adb shell can treat a binary 0x1a as EOF and still return success.
+        # Stream ASCII into private storage, then verify before replacing any prior file.
+        if not re.fullmatch(r"files/agent_jobs/(?:[a-z0-9-]+/)?[a-z0-9_.-]+", path) or ".." in path:
+            raise ValueError("Invalid bridge destination")
+        stage = path + ".partial"
+        remote = f"run-as {PACKAGE} sh -c 'base64 -d > {stage} && sha256sum {stage}'"
+        checksum = hashlib.sha256()
+        with file.open("rb") as source, subprocess.Popen(
+            [*self.command, "shell", "-T", remote], stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        ) as transfer:
+            timeout = threading.Timer(900, transfer.kill)
+            timeout.start()
+            try:
+                while chunk := source.read(3 * 16384):
+                    checksum.update(chunk)
+                    transfer.stdin.write(base64.b64encode(chunk) + b"\n")
+                output, _ = transfer.communicate()
+                if transfer.returncode or output.split()[:1] != [checksum.hexdigest().encode()]:
+                    raise OSError("Incomplete transfer. Previous phone copy preserved.")
+            finally:
+                timeout.cancel()
+        subprocess.run([*self.command, "shell", "run-as", PACKAGE, "mv", stage, path],
+                       check=True, capture_output=True, timeout=15)
 
 
 def status(job: Path, phone: Phone, phase: str, message: str, **details: object) -> None:

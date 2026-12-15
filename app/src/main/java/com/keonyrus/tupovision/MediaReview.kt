@@ -1,6 +1,19 @@
 package com.keonyrus.tupovision
 
 import android.graphics.Bitmap
+import android.content.Intent
+import android.media.ThumbnailUtils
+import android.util.Size
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.launch
 import android.graphics.ImageDecoder
 import android.widget.MediaController
 import android.widget.VideoView
@@ -45,12 +58,37 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private val thumbnailDispatcher = Dispatchers.IO.limitedParallelism(2)
+
+@Composable
+private fun Thumbnail(file: File) {
+  val bitmap by produceState<Bitmap?>(null, file) {
+    value = withContext(thumbnailDispatcher) {
+      runCatching {
+        if (file.isMovie()) ThumbnailUtils.createVideoThumbnail(file, Size(160, 160), null)
+        else ThumbnailUtils.createImageThumbnail(file, Size(160, 160), null)
+      }.getOrNull()
+    }
+  }
+  Box(Modifier.size(58.dp).background(Color.Black), contentAlignment = Alignment.Center) {
+    bitmap?.let { Image(it.asImageBitmap(), null, Modifier.size(58.dp), contentScale = ContentScale.Crop) }
+    if (file.isMovie()) Text("▶", color = Color.White, modifier = Modifier.background(Color(0x80000000)))
+  }
+}
+
 @Composable
 internal fun OriginalsGallery(
-    files: List<File>,
+    files: List<File>?,
     onClose: () -> Unit,
+    onProcess: (android.net.Uri) -> Unit,
     onExport: (File) -> Unit,
 ) {
+  val context = LocalContext.current
+  val prefs = remember { context.getSharedPreferences("favorites", 0) }
+  val stars = remember { mutableStateMapOf<String, Boolean>().apply {
+    prefs.all.keys.forEach { put(it, true) }
+  } }
+  var filter by remember { mutableStateOf("All") }
   var selected by remember { mutableStateOf<File?>(null) }
   val original = selected
   if (original != null) {
@@ -59,26 +97,93 @@ internal fun OriginalsGallery(
         original = original,
         onClose = { selected = null },
         onExport = { onExport(original) },
+        onProcess = onProcess,
     )
   } else {
+    val visible = when (filter) {
+      "Video" -> files.orEmpty().filter { it.isMovie() }
+      "Photo" -> files.orEmpty().filterNot { it.isMovie() }
+      "★" -> files.orEmpty().filter { stars[it.name] == true }
+      else -> files.orEmpty()
+    }
     Dialog(onDismissRequest = onClose) {
       Surface(shape = MaterialTheme.shapes.large) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-          Text("Originals library", style = MaterialTheme.typography.titleLarge)
-          if (files.isEmpty()) Text("No saved originals")
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Originals · ${visible.size}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            TextButton(onClick = onClose) { Text("Close") }
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("All", "Photo", "Video", "★").forEach { label ->
+              FilterChip(filter == label, { filter = label }, label = { Text(label) })
+            }
+          }
+          if (files == null) CircularProgressIndicator()
+          else if (visible.isEmpty()) Text("No matching originals")
           LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
-            items(files, key = { it.name }) { file ->
-              TextButton(onClick = { selected = file }) {
-                val date = DateFormat.getDateTimeInstance().format(Date(file.lastModified()))
-                Text("${file.extension.uppercase(Locale.ROOT)} · $date")
+            items(visible, key = { it.name }) { file ->
+              Row(Modifier.fillMaxWidth().clickable { selected = file }.padding(vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically) {
+                Thumbnail(file)
+                Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                  Text(file.extension.uppercase() + " · " + android.text.format.Formatter.formatFileSize(context, file.length()))
+                  Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(file.lastModified())),
+                      style = MaterialTheme.typography.bodySmall)
+                }
+                val starred = stars[file.name] == true
+                TextButton(modifier = Modifier.size(48.dp), onClick = {
+                  if (starred) {
+                    stars.remove(file.name)
+                    prefs.edit().remove(file.name).apply()
+                  } else {
+                    stars[file.name] = true
+                    prefs.edit().putBoolean(file.name, true).apply()
+                  }
+                }) { Text(if (starred) "★" else "☆") }
               }
             }
           }
-          TextButton(onClick = onClose) { Text("Close") }
         }
       }
     }
   }
+}
+
+@Composable
+private fun OriginalActions(file: File, process: (android.net.Uri) -> Unit) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  var saving by remember { mutableStateOf(false) }
+  var saved by remember { mutableStateOf(false) }
+  var message by remember { mutableStateOf("") }
+  val uri = remember(file) { FileProvider.getUriForFile(context, context.packageName + ".originals", file) }
+  Row {
+    TextButton(enabled = !saving && !saved, onClick = {
+      saving = true
+      message = "Verifying gallery copy…"
+      scope.launch {
+        try {
+          withContext(Dispatchers.IO) { saveGalleryCopy(context, file) }
+          saved = true
+          message = "Saved to Vanta Lens in your gallery"
+        } catch (e: Exception) {
+          message = "Could not save copy. Original kept."
+        } finally { saving = false }
+      }
+    }) { Text(if (saved) "Saved" else "Save to gallery") }
+    TextButton(onClick = {
+      val share = Intent(Intent.ACTION_SEND).setType(file.mediaType())
+          .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      runCatching { context.startActivity(Intent.createChooser(share, "Share original")) }
+          .onFailure { message = "Sharing unavailable" }
+    }) { Text("Share") }
+  }
+  if (file.extension.lowercase() in setOf("mp4", "mov", "mkv", "webm", "heic", "heif", "jpg", "jpeg", "png", "webp")) {
+    androidx.compose.material3.Button(onClick = { process(uri) }, modifier = Modifier.fillMaxWidth()) {
+      Text("Open in AI Workspace")
+    }
+  }
+  if (message.isNotEmpty()) Text(message)
 }
 
 @Composable
@@ -88,13 +193,14 @@ internal fun MediaReview(
     onClose: () -> Unit,
     onExport: () -> Unit,
     result: File? = null,
+    onProcess: ((android.net.Uri) -> Unit)? = null,
 ) {
   var showResult by remember(original, result) { mutableStateOf(result != null) }
   val displayed = if (showResult) result ?: original else original
   Dialog(onDismissRequest = onClose) {
     Surface(shape = MaterialTheme.shapes.large) {
       Column(
-          Modifier.fillMaxWidth().padding(12.dp),
+          Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         Text(title, style = MaterialTheme.typography.titleLarge)
@@ -104,7 +210,14 @@ internal fun MediaReview(
             TextButton(enabled = !showResult, onClick = { showResult = true }) { Text("Result") }
           }
         }
-        key(displayed) { LocalMediaPreview(displayed) }
+        key(displayed) {
+          LocalMediaPreview(displayed)
+          val details by produceState("", displayed) {
+            value = withContext(Dispatchers.IO) { runCatching { displayed.mediaDetails() }.getOrDefault("") }
+          }
+          if (details.isNotEmpty()) Text(details, style = MaterialTheme.typography.bodySmall)
+        }
+        if (onProcess != null) OriginalActions(original, onProcess)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           TextButton(onClick = onClose) { Text("Close") }
           TextButton(onClick = onExport) {
