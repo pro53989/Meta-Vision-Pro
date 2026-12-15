@@ -22,6 +22,9 @@ class RecordingService : Service() {
       recording -> "Recording video"
       CameraMode.pausedForMeta -> "Paused for Meta capture"
       CameraMode.streamPaused -> "Paused on glasses"
+      CameraMode.micStandbyReady -> "Mic-only standby"
+      CameraMode.handsMicOnly && CameraMode.active -> "Starting video"
+      CameraMode.handsMicOnly -> "Opening microphone"
       CameraMode.handsReady -> "Hands-free ready"
       hands -> "Waiting for glasses"
       else -> "Connecting glasses"
@@ -29,6 +32,8 @@ class RecordingService : Service() {
     val detail = when {
       CameraMode.pausedForMeta -> "Use the glasses capture button, then resume Vanta"
       CameraMode.streamPaused -> "Tap the right temple again to resume this session"
+      CameraMode.handsMicOnly && recording -> "Whistle once to save and turn off the camera"
+      CameraMode.micStandbyReady -> "Camera off · whistle once to start video"
       CameraMode.handsReady -> CameraMode.bufferLine.ifEmpty { "1 whistle video · 2 photo" }
       hands -> "Armed · watching the glasses connection"
       CameraMode.micActive -> "Microphone active · Tap to return"
@@ -38,7 +43,7 @@ class RecordingService : Service() {
         .setContentTitle("Vanta Lens · $title").setContentText(detail).setContentIntent(open)
         .setOngoing(true).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_SERVICE)
     if (hands) {
-      if (CameraMode.handsReady) {
+      if (CameraMode.handsReady || CameraMode.micStandbyReady || recording) {
         builder.addAction(Notification.Action.Builder(null, if (recording) "Stop video" else "Record", command("video")).build())
       }
       val label = if (CameraMode.pausedForMeta) "Resume Vanta" else "Pause for Meta"

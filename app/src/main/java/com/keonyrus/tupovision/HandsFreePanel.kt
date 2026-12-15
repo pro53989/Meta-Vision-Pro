@@ -48,7 +48,10 @@ internal fun HandsFreePanel(options: CameraOptions, request: suspend (Permission
         route = { route = it }, meter = { level = it },
         trigger = {
           detected++
-          info = if (it == WhistleCommand.DOUBLE) "Double · photo" else "Single · video"
+          info = when (it) {
+            WhistleCommand.DOUBLE -> if (options.enabled("handsMicOnly")) "Double · no action" else "Double · photo"
+            else -> "Single · video"
+          }
         },
         packet = { _, _ -> },
         error = { closeTest(); info = "No microphone. Check access or try Phone preferred." })
@@ -97,7 +100,7 @@ internal fun HandsFreePanel(options: CameraOptions, request: suspend (Permission
           androidx.compose.foundation.lazy.LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
               Text("1 whistle   Start or stop video", color = Accent)
-              Text("2 whistles   Take one photo", color = Accent)
+              if (!options.enabled("handsMicOnly")) Text("2 whistles   Take one photo", color = Accent)
             }
             if (test) {
               item {
@@ -107,12 +110,20 @@ internal fun HandsFreePanel(options: CameraOptions, request: suspend (Permission
                 Text("Test only. No camera, recording or uploads.")
               }
             } else {
-              item { Text("Arm once for this session. With reconnect enabled, Vanta waits for the glasses to return. While ready, the camera and mic are active even with the screen off. End the session from the notification.") }
-              item { Text("A right-temple tap can pause or resume an open glasses stream. Press Vanta Record or whistle once to save the buffered footage.") }
-              if (!options.enabled("sound")) item { PreRecordChoice(options) }
               item {
-                OptionSwitch("Reconnect while armed", "Wait for the linked glasses to return after a disconnect.",
-                    options.enabled("handsReconnect", true)) { options.set("handsReconnect", if (it) 1 else 0) }
+                OptionSwitch("Mic-only standby", "Starts the glasses camera on a single whistle. Keeps it off between clips.",
+                    options.enabled("handsMicOnly")) { options.set("handsMicOnly", if (it) 1 else 0) }
+              }
+              if (options.enabled("handsMicOnly")) {
+                item { Text("Wait for video to start after your first whistle. Whistle again to save the clip and turn the camera off. Videos use silent capture and begin with the first available frame.") }
+              } else {
+                item { Text("Arm once for this session. With reconnect enabled, Vanta waits for the glasses to return. While ready, the camera and mic are active even with the screen off. End the session from the notification.") }
+                item { Text("A right-temple tap can pause or resume an open glasses stream. Press Vanta Record or whistle once to save the buffered footage.") }
+                if (!options.enabled("sound")) item { PreRecordChoice(options) }
+                item {
+                  OptionSwitch("Reconnect while armed", "Wait for the linked glasses to return after a disconnect.",
+                      options.enabled("handsReconnect", true)) { options.set("handsReconnect", if (it) 1 else 0) }
+                }
               }
               item { MicChoice(options) }
               item {
@@ -143,7 +154,9 @@ internal fun HandsFreePanel(options: CameraOptions, request: suspend (Permission
                 OptionSwitch("Vibration", "One pulse ready or video requested, two photo saved, three video ended.",
                     options.enabled("handsVibrate",true)) { options.set("handsVibrate",if (it) 1 else 0) }
               }
-              item { Text(if (options.enabled("sound")) "Video saves microphone audio." else "Video audio is off. Microphone is for detection only.") }
+              if (!options.enabled("handsMicOnly")) item {
+                Text(if (options.enabled("sound")) "Video saves microphone audio." else "Video audio is off. Microphone is for detection only.")
+              }
               if (info.isNotBlank()) item { Text(info) }
             }
           }

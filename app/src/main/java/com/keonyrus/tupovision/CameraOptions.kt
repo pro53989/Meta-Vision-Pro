@@ -23,7 +23,7 @@ internal class CameraOptions(context: Context) {
     prefs.edit().putInt(key, value).apply()
   }
   fun enabled(key: String, default: Boolean = false) = value(key, if (default) 1 else 0) == 1
-  private val excluded = setOf("sound", "background", "whistle", "sensitivity", "gap", "personal", "input", "handsMinutes", "handsVibrate", "handsReconnect")
+  private val excluded = setOf("sound", "background", "whistle", "sensitivity", "gap", "personal", "input", "handsMinutes", "handsVibrate", "handsReconnect", "handsMicOnly")
   fun saveProfile(slot: Int) {
     val snapshot = org.json.JSONObject(values.filterKeys { it !in excluded })
     prefs.edit().putString("profile_$slot", snapshot.toString()).apply()
