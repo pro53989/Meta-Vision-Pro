@@ -53,6 +53,9 @@ Evaluate FFmpeg, NVIDIA acceleration, Topaz integration where installed, and sui
 
 ## 7. Polish
 
+- Camera branch implements foreground timed HEVC clips, manual splitting, storage and session limits, a photo timer, persistent monitor controls, preview decoder suspension and six programmable HID button slots. See HANDOFF.md for test boundaries.
+- Verify long recording sessions, clip playback continuity, low-memory behavior and paired hardware before release. Evaluate vendor-specific BLE remotes individually.
+
 - Refine the professional UI and before/after comparison.
 - Verify automatic reconnection, battery optimization, reliable background operation, error recovery, and repeatable APK builds.
 
