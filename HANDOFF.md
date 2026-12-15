@@ -195,6 +195,12 @@ On ai/codex/camera, updated Android capture and media screens, muxer, microphone
 - The two recent clips were processed privately. DAT source was 720 × 1280, 119 frames, BT.709 SDR, 0.504 Mb/s with no audio. Native was 1360 × 1808, 184 frames, Main 10 HLG, 17.4 Mb/s with AAC. Studio 4K produced 2160 × 3840 SDR and 2888 × 3840 HLG respectively. The native same-size HLG finish and Rec.709 SDR delivery also decoded cleanly. The render retained the source frame counts, and AAC packet hashes matched. Verified the real native clip through a temporary authenticated HTTPS receiver including matching source and response hashes. The titles describe export resolution. An upscale does not restore absent sensor detail.
 - Installed signed APK and verified its hash on the ROG Phone 9. Lint and Android JVM tests passed and seven Python tests passed. No firmware changes. Clips, processing outputs and local test metadata remain outside tracked source files.
 
+## 2026-12-15 — Local Topaz Proteus, camera checkpoint 64e8410
+
+- Added Topaz Proteus · 4K SDR to the PC bridge and Direct Wi-Fi. It uses the installed Topaz Video AI FFmpeg and cached Proteus v4 model, with model downloads disabled for the render. The Workspace lists the option when the local installation and model cache are present. This preset accepts tagged limited-range Rec.709 SDR. Use Studio 4K for native HLG. Both workflows keep the source and make a separate derivative.
+- Ran the actual Vanta stream clip through the installed Topaz model. Output was 2160 × 3840, Main 10 Rec.709, 119 frames and 4 seconds. FFmpeg decoded it cleanly. Verified the shared render entry point, the authenticated HTTPS return checksum and the signed install on the ROG Phone 9. Topaz improved some edges slightly at the inspected timestamp. Highlight clipping and fine texture loss remained. The original comparison uses FFmpeg smoothing and resampling. ComfyUI was installed but idle, and its default upscaler directory had no weights.
+- Output and private comparison frames remain local and untracked. Use the Vanta Lens Wi-Fi shortcut or the updated Vanta Lens Bridge to run the preset.
+
 ## Next Prompt Queue
 
 > Verify native-button coexistence if the owner can start a recording and confirm its indicator. Use Pause for Meta and resume after capture if the native button is unavailable during streaming. Test finishing longer HLG footage through both workflows and assess noise, texture and motion on a calibrated display.
